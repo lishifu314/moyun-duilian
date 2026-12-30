@@ -25,7 +25,7 @@ object StrokeOrder {
 
     /** 读取一组字的笔顺。需在后台线程调用：一次扫描文件，命中的字放进缓存。 */
     fun load(context: Context, chars: Collection<Char>): Map<Char, StrokeData> {
-        val want = chars.filter { it !in cache && it !in missing }.toMutableSet()
+        val want = chars.filter { !cache.containsKey(it) && it !in missing }.toMutableSet()
         if (want.isNotEmpty()) {
             runCatching {
                 context.assets.open(ASSET).use { raw ->
