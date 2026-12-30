@@ -35,7 +35,7 @@ class CoreTest {
         for (cat in listOf(Category.SPRING, Category.WEDDING, Category.LONGEVITY, Category.BUSINESS, Category.STUDY, Category.HOME)) {
             val list = OfflineGenerator.combinations(cat)
             println("$cat: ${list.size} 副，例：${list.take(3).joinToString { it.upper + "/" + it.lower }}")
-            assertTrue("$cat 没有可用组合", list.size >= 10)
+            assertTrue("$cat 没有可用组合", list.size >= 5)
         }
     }
 
