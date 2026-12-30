@@ -1,16 +1,24 @@
 package com.moyun.duilian.ui
 
-import android.Manifest
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import android.graphics.Bitmap
+import android.graphics.Canvas as AndroidCanvas
+import android.graphics.Paint
+import android.graphics.RectF
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -24,48 +32,66 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Undo
+import androidx.compose.material.icons.outlined.ChevronLeft
+import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.CollectionsBookmark
 import androidx.compose.material.icons.outlined.DeleteSweep
+import androidx.compose.material.icons.outlined.DoorFront
 import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -75,116 +101,194 @@ import com.moyun.duilian.brush.BrushCanvasView
 import com.moyun.duilian.brush.BrushType
 import com.moyun.duilian.brush.GridStyle
 import com.moyun.duilian.brush.InkTone
-import com.moyun.duilian.brush.WritePaper
+import com.moyun.duilian.brush.SheetGeometry
+import com.moyun.duilian.brush.SheetPainter
+import com.moyun.duilian.brush.TraceMode
+import com.moyun.duilian.brush.WriteTarget
+import com.moyun.duilian.fonts.CalligraphyFont
+import com.moyun.duilian.render.PaperStyle
 import com.moyun.duilian.ui.theme.Hue
 import com.moyun.duilian.util.ImageExporter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.max
+import kotlin.math.min
 
-/** 挥毫：左（或上）为纸，右（或下）为笔架、砚台和工具。 */
+/**
+ * 挥毫：上方是一扇小门，横批、上联、下联、福字都在上面，点哪张就写哪张；
+ * 中间是书桌上的纸，可整条看也可逐字放大；下方墨宝面板可收起，收起后只剩一条细栏。
+ */
 @Composable
-fun WriteScreen(wide: Boolean) {
+fun WriteScreen(vm: AppViewModel, wide: Boolean) {
+    val w = vm.write
+    val d = vm.design
+    val ctx = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+
     var view by remember { mutableStateOf<BrushCanvasView?>(null) }
     var ink by remember { mutableFloatStateOf(1f) }
-    var strokes by remember { mutableIntStateOf(0) }
     var dipTick by remember { mutableIntStateOf(0) }
-    var brush by rememberSaveable { mutableStateOf(BrushType.ZHONG_KAI) }
-    var inkTone by rememberSaveable { mutableStateOf(InkTone.THICK) }
-    var paper by rememberSaveable { mutableStateOf(WritePaper.XUAN) }
-    var grid by rememberSaveable { mutableStateOf(GridStyle.MI) }
-    var cell by rememberSaveable { mutableFloatStateOf(150f) }
-    var trace by rememberSaveable { mutableStateOf("") }
-    var sealText by rememberSaveable { mutableStateOf("墨韵") }
     var sealArmed by remember { mutableStateOf(false) }
     var showSealDialog by remember { mutableStateOf(false) }
+    var askClear by remember { mutableStateOf(false) }
     var hint by remember { mutableStateOf<String?>(null) }
+    var panelPx by remember { mutableIntStateOf(0) }
+    var topPx by remember { mutableIntStateOf(0) }
+    var demoPlaying by remember { mutableStateOf(false) }
 
-    val haptic = LocalHapticFeedback.current
+    if (w.wholeView == null) w.wholeView = wide
+    val whole = w.wholeView == true
+    val geometry = w.geometry(d)
+    val text = w.text(d)
+    val n = geometry.n
+    if (w.focus >= n) w.focus = n - 1
+    val focusIdx = if (whole) -1 else w.focus
+    val traceFont = d.font
+    val traceTf = remember(traceFont) { CalligraphyFont.typeface(ctx, traceFont) }
 
-    val canvas: @Composable (Modifier) -> Unit = { m ->
-        Box(m.clip(RoundedCornerShape(12.dp)).border(1.dp, Hue.Gold.copy(alpha = 0.6f), RoundedCornerShape(12.dp))) {
+    LaunchedEffect(d.upper, d.lower, d.horizontal) { vm.loadStrokes(ctx) }
+
+    val canvasArea: @Composable (Modifier) -> Unit = { m ->
+        Box(m.clip(RoundedCornerShape(14.dp)).border(1.dp, Hue.Gold.copy(alpha = 0.55f), RoundedCornerShape(14.dp))) {
             AndroidView(
-                factory = { ctx ->
-                    BrushCanvasView(ctx).also { v ->
+                factory = { c ->
+                    BrushCanvasView(c).also { v ->
                         v.listener = object : BrushCanvasView.Listener {
-                            override fun onInkChanged(ink2: Float) { ink = ink2 }
-                            override fun onStrokeCountChanged(count: Int) { strokes = count }
-                            override fun onInkEmpty() { hint = "笔上没墨了，去砚台里蘸一蘸" }
+                            override fun onInkChanged(level: Float) { ink = level }
+                            override fun onInkEmpty() { hint = "笔上没墨了，点砚台蘸一蘸" }
                             override fun onSealPlaced() { sealArmed = false }
+                            override fun onStrokeEnd() { hint = null }
+                            override fun onDemoFinished() { demoPlaying = false }
                         }
                         view = v
                     }
                 },
                 update = { v ->
-                    v.brush = brush
-                    v.inkTone = inkTone
-                    if (v.paper != paper) v.paper = paper
-                    if (v.grid != grid) v.grid = grid
-                    if (v.cellDp != cell) v.cellDp = cell
-                    if (v.traceText != trace) v.traceText = trace
-                    v.sealText = sealText
+                    v.brush = w.brush
+                    v.inkTone = w.inkTone
+                    v.sealText = w.sealText
                     v.sealMode = sealArmed
+                    v.bind(w.sheet(), geometry, w.paper, w.grid, w.traceMode, text, traceTf, w.strokeData, focusIdx)
+                    v.setInsets(topPx.toFloat(), panelPx.toFloat(), 0f)
                 },
                 modifier = Modifier.fillMaxSize(),
             )
+
+            // 顶部：当前在写哪张、第几字；整条 / 逐字切换
+            Row(
+                Modifier.fillMaxWidth().padding(10.dp).onSizeChanged { topPx = it.height + with(density) { 10.dp.roundToPx() } },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val cur = if (w.target == WriteTarget.FU) "" else text.getOrNull(w.focus)?.let { "「$it」" } ?: ""
+                Pill(
+                    if (whole) "${w.target.label} · ${n}字" else if (w.target == WriteTarget.FU) "福字斗方" else "${w.target.label} · 第${w.focus + 1}/${n}字$cur",
+                )
+                Spacer(Modifier.weight(1f))
+                if (!whole && w.target != WriteTarget.FU) {
+                    RoundTool(Icons.Outlined.PlayArrow, if (demoPlaying) "演示中" else "笔顺") {
+                        val ch = text.getOrNull(w.focus)
+                        val data = ch?.let { w.strokeData[it] }
+                        if (data == null) {
+                            hint = if (ch == null) "这一格没有对应的字" else "「$ch」暂无笔顺数据"
+                        } else {
+                            demoPlaying = true
+                            view?.playStrokeOrder(data)
+                        }
+                    }
+                    Spacer(Modifier.width(8.dp))
+                }
+                if (w.target != WriteTarget.FU) Segmented(listOf("整条", "逐字"), if (whole) 0 else 1) { w.wholeView = it == 0 }
+            }
+
+            if (!whole && n > 1) {
+                NavArrow(Icons.Outlined.ChevronLeft, "上一字", enabled = w.focus > 0, Modifier.align(Alignment.CenterStart)) { w.focus-- }
+                NavArrow(Icons.Outlined.ChevronRight, "下一字", enabled = w.focus < n - 1, Modifier.align(Alignment.CenterEnd)) { w.focus++ }
+            }
+
             hint?.let {
                 Text(
-                    it,
-                    color = Color.White,
-                    modifier = Modifier.align(Alignment.TopCenter).padding(10.dp)
-                        .background(Color(0xCC1C1B19), RoundedCornerShape(20.dp))
+                    it, color = Color.White, fontSize = 14.sp,
+                    modifier = Modifier.align(Alignment.Center)
+                        .background(Color(0xD91C1B19), RoundedCornerShape(20.dp))
                         .clickable { hint = null }
-                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
                 )
             }
             if (sealArmed) {
                 Text(
-                    "点按纸上任意位置钤印",
-                    color = Color.White,
-                    modifier = Modifier.align(Alignment.BottomCenter).padding(10.dp)
+                    "点按纸上任意位置钤印", color = Color.White,
+                    modifier = Modifier.align(Alignment.Center)
                         .background(Hue.Cinnabar, RoundedCornerShape(20.dp))
-                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
                 )
             }
-        }
-    }
 
-    val tools: @Composable () -> Unit = {
-        Tools(
-            ink = ink, dipTick = dipTick, strokes = strokes,
-            brush = brush, onBrush = { brush = it },
-            inkTone = inkTone, onInk = { inkTone = it; view?.dip(); dipTick++ },
-            paper = paper, onPaper = { paper = it },
-            grid = grid, onGrid = { grid = it },
-            cell = cell, onCell = { cell = it },
-            trace = trace, onTrace = { trace = it },
-            onDip = {
-                view?.dip(); dipTick++; hint = null
-                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-            },
-            onUndo = { view?.undo() },
-            onClear = { view?.clear() },
-            onSeal = { showSealDialog = true },
-            view = view,
-        )
+            InkPanel(
+                vm = vm,
+                ink = ink,
+                dipTick = dipTick,
+                n = n,
+                textLen = text.length,
+                onDip = {
+                    view?.dip(); dipTick++; hint = null
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                },
+                onInkTone = { w.inkTone = it; view?.dip(); dipTick++ },
+                onUndo = { view?.undo() },
+                onClear = { askClear = true },
+                onSeal = { showSealDialog = true },
+                onSave = {
+                    scope.launch {
+                        val bmp = withContext(Dispatchers.Default) { renderSheetImage(w, d, geometry, w.target) }
+                        val ok = withContext(Dispatchers.IO) { ImageExporter.saveToGallery(ctx, bmp, "moyun_" + w.target.name.lowercase()) }
+                        vm.message = if (ok) "已存到相册「墨韵对联」" else "保存失败"
+                    }
+                },
+                onToDoor = {
+                    vm.updateDesign { it.copy(useHandwriting = true) }
+                    vm.tab = Tab.CREATE
+                },
+                onSaveWork = { vm.saveWork(ctx) },
+                modifier = Modifier.align(Alignment.BottomCenter).widthIn(max = 760.dp).fillMaxWidth()
+                    .onSizeChanged { panelPx = it.height },
+            )
+        }
     }
 
     if (wide) {
         Row(Modifier.fillMaxSize().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            canvas(Modifier.weight(1f).fillMaxHeight())
-            Column(Modifier.width(300.dp).fillMaxHeight().verticalScroll(rememberScrollState())) { tools() }
+            Column(Modifier.width(230.dp).fillMaxHeight()) {
+                SectionHeader("选纸")
+                DoorPicker(vm, Modifier.fillMaxWidth().height(320.dp))
+                Spacer(Modifier.height(8.dp))
+                PickerCaption()
+            }
+            canvasArea(Modifier.weight(1f).fillMaxHeight())
         }
     } else {
-        Column(Modifier.fillMaxSize().padding(12.dp)) {
-            canvas(Modifier.fillMaxWidth().weight(1f))
-            Spacer(Modifier.height(8.dp))
-            Column(Modifier.fillMaxWidth().height(250.dp).verticalScroll(rememberScrollState())) { tools() }
+        Column(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp)) {
+            DoorPicker(vm, Modifier.fillMaxWidth().height(126.dp))
+            PickerCaption()
+            Spacer(Modifier.height(6.dp))
+            canvasArea(Modifier.fillMaxWidth().weight(1f))
         }
     }
 
+    if (askClear) {
+        AlertDialog(
+            onDismissRequest = { askClear = false },
+            title = { Text("清空这张${w.target.label}？") },
+            text = { Text("这张纸上的笔画和印章都会擦掉，之后不能撤销。其他几张不受影响。") },
+            confirmButton = { TextButton(onClick = { view?.clear(); askClear = false }) { Text("清空", color = Hue.Cinnabar) } },
+            dismissButton = { TextButton(onClick = { askClear = false }) { Text("留着") } },
+        )
+    }
+
     if (showSealDialog) {
-        var t by remember { mutableStateOf(sealText) }
+        var t by remember { mutableStateOf(w.sealText) }
         AlertDialog(
             onDismissRequest = { showSealDialog = false },
             title = { Text("落款钤印") },
@@ -199,7 +303,7 @@ fun WriteScreen(wide: Boolean) {
             },
             confirmButton = {
                 TextButton(onClick = {
-                    sealText = t.ifBlank { "墨韵" }
+                    w.sealText = t.ifBlank { "墨韵" }
                     sealArmed = true
                     showSealDialog = false
                 }) { Text("去盖章") }
@@ -209,114 +313,346 @@ fun WriteScreen(wide: Boolean) {
     }
 }
 
+@Composable
+private fun PickerCaption() {
+    Text(
+        "点选要写的一张：右上联、左下联、上横批、门心福字",
+        fontSize = 11.sp,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+    )
+}
+
+/** 纸 + 墨，不含字格，用于存相册。 */
+fun renderSheetImage(w: WriteState, d: com.moyun.duilian.render.CoupletDesign, g: SheetGeometry, t: WriteTarget, cellPx: Float = 420f): Bitmap {
+    val out = Bitmap.createBitmap(max(1, (g.width * cellPx).toInt()), max(1, (g.height * cellPx).toInt()), Bitmap.Config.ARGB_8888)
+    val c = AndroidCanvas(out)
+    if (!g.isDiamond) c.drawColor(android.graphics.Color.WHITE)
+    SheetPainter.drawPaper(c, g, 0f, 0f, cellPx, w.paper, seed = t.ordinal + 1, shadow = false)
+    val ink = w.sheet(t).renderInk(g, cellPx)
+    c.drawBitmap(ink, 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG))
+    ink.recycle()
+    return out
+}
+
+// ======================================================================= 小门选纸
+
+private class PickerLayout(val rects: Map<WriteTarget, RectF>, val door: RectF, val unit: Float)
+
+private fun pickerLayout(vm: AppViewModel, width: Float, height: Float): PickerLayout {
+    val w = vm.write
+    val d = vm.design
+    val gU = w.geometry(d, WriteTarget.UPPER)
+    val gL = w.geometry(d, WriteTarget.LOWER)
+    val gH = w.geometry(d, WriteTarget.HORIZONTAL)
+    val gF = w.geometry(d, WriteTarget.FU)
+    val vH = max(gU.height, gL.height)
+    val doorW = max(gH.width - 0.6f, 3.2f)
+    val fuBox = gF.width * 0.62f
+    val totalW = max(1.25f * 2 + 0.5f + doorW, gH.width + 0.4f)
+    val totalH = gH.height + 0.35f + vH + 0.15f
+    val u = min(width / totalW, height / totalH)
+    val left = (width - totalW * u) / 2f
+    val top = (height - totalH * u) / 2f
+    val cx = width / 2f
+    val rH = RectF(cx - gH.width * u / 2, top, cx + gH.width * u / 2, top + gH.height * u)
+    val stripTop = rH.bottom + 0.35f * u
+    val rRight = RectF(left + totalW * u - 1.25f * u, stripTop, left + totalW * u, stripTop + gU.height * u)
+    val rLeft = RectF(left, stripTop, left + 1.25f * u, stripTop + gL.height * u)
+    val door = RectF(rLeft.right + 0.25f * u, stripTop - 0.12f * u, rRight.left - 0.25f * u, top + totalH * u)
+    val fuCy = stripTop + min(door.height() * 0.32f, 2.2f * u)
+    val rF = RectF(cx - fuBox * u / 2, fuCy - fuBox * u / 2, cx + fuBox * u / 2, fuCy + fuBox * u / 2)
+    return PickerLayout(
+        mapOf(WriteTarget.HORIZONTAL to rH, WriteTarget.UPPER to rRight, WriteTarget.LOWER to rLeft, WriteTarget.FU to rF),
+        door, u,
+    )
+}
+
+@Composable
+fun DoorPicker(vm: AppViewModel, modifier: Modifier) {
+    val w = vm.write
+    val d = vm.design
+    val ctx = LocalContext.current
+    val tf = remember(d.font) { CalligraphyFont.typeface(ctx, d.font) }
+    @Suppress("UNUSED_VARIABLE") val version = w.inkVersion() // 墨迹变化时重绘
+    val selected = w.target
+    val glow by animateFloatAsState(1f, tween(300), label = "glow")
+    val textPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER } }
+    Canvas(
+        modifier.pointerInput(d, w.cells(d, WriteTarget.UPPER), w.cells(d, WriteTarget.LOWER), w.cells(d, WriteTarget.HORIZONTAL)) {
+            detectTapGestures { p ->
+                val lay = pickerLayout(vm, size.width.toFloat(), size.height.toFloat())
+                // 福字在门上，先判断
+                val hit = listOf(WriteTarget.FU, WriteTarget.HORIZONTAL, WriteTarget.UPPER, WriteTarget.LOWER).firstOrNull { t ->
+                    val r = lay.rects.getValue(t)
+                    val pad = lay.unit * 0.3f
+                    p.x in (r.left - pad)..(r.right + pad) && p.y in (r.top - pad)..(r.bottom + pad)
+                }
+                if (hit != null) w.select(hit)
+            }
+        },
+    ) {
+        val lay = pickerLayout(vm, size.width, size.height)
+        val u = lay.unit
+        // 门扇
+        val door = lay.door
+        drawRoundRect(
+            Brush.verticalGradient(listOf(Color(0xFF6E1A14), Color(0xFF4A100C))),
+            Offset(door.left, door.top), Size(door.width(), door.height()), CornerRadius(u * 0.08f),
+        )
+        drawLine(Color(0x66000000), Offset(door.centerX(), door.top), Offset(door.centerX(), door.bottom), strokeWidth = max(1f, u * 0.04f))
+        for (side in listOf(-1, 1)) {
+            drawCircle(Hue.Gold.copy(alpha = 0.8f), u * 0.12f, Offset(door.centerX() + side * u * 0.35f, door.top + door.height() * 0.62f), style = Stroke(u * 0.04f))
+        }
+        val nc = drawContext.canvas.nativeCanvas
+        for ((t, r) in lay.rects) {
+            val g = w.geometry(d, t)
+            val s = r.width() / g.width
+            val isSel = t == selected
+            if (isSel) {
+                val grow = u * 0.16f * glow
+                drawRoundRect(
+                    Hue.Gold.copy(alpha = 0.45f), Offset(r.left - grow, r.top - grow), Size(r.width() + 2 * grow, r.height() + 2 * grow),
+                    CornerRadius(grow), style = Stroke(u * 0.1f),
+                )
+            }
+            SheetPainterCompose.paper(this, r, g, w.paper)
+            // 浅浅的联文作参照
+            val txt = w.text(d, t)
+            textPaint.typeface = tf
+            textPaint.color = if (w.paper.red || g.isDiamond) android.graphics.Color.argb(if (w.sheet(t).hasInk) 40 else 120, 20, 16, 12) else android.graphics.Color.argb(if (w.sheet(t).hasInk) 40 else 110, 30, 25, 20)
+            for (i in 0 until min(g.n, txt.length)) {
+                val cr = g.cell(i)
+                textPaint.textSize = cr.width() * s * 0.82f
+                val fm = textPaint.fontMetrics
+                nc.drawText(txt[i].toString(), r.left + cr.centerX() * s, r.top + cr.centerY() * s - (fm.ascent + fm.descent) / 2, textPaint)
+            }
+            nc.save()
+            if (g.isDiamond) {
+                val p = android.graphics.Path().apply {
+                    moveTo(r.centerX(), r.top); lineTo(r.right, r.centerY()); lineTo(r.centerX(), r.bottom); lineTo(r.left, r.centerY()); close()
+                }
+                nc.clipPath(p)
+            } else {
+                nc.clipRect(r)
+            }
+            w.sheet(t).drawInk(nc, r.left, r.top, s)
+            nc.restore()
+            if (isSel && !w.wholeView!! && t != WriteTarget.FU && w.focus < g.n) {
+                val cr = g.cell(w.focus)
+                drawRect(
+                    Hue.Gold, Offset(r.left + cr.left * s, r.top + cr.top * s), Size(cr.width() * s, cr.height() * s),
+                    style = Stroke(max(1.5f, u * 0.05f)),
+                )
+            }
+        }
+    }
+}
+
+/** 小门上的纸只需要颜色与一点光泽，不画纹理，保证绘制轻快。 */
+private object SheetPainterCompose {
+    fun paper(scope: DrawScope, r: RectF, g: SheetGeometry, style: PaperStyle) = with(scope) {
+        val red = style.red || g.isDiamond
+        val brush = if (red) Brush.linearGradient(listOf(Color(0xFFD0302A), Color(0xFFA51B17)), Offset(r.left, r.top), Offset(r.right, r.bottom))
+        else Brush.linearGradient(listOf(Color(0xFFF7F0DE), Color(0xFFE6D8B9)), Offset(r.left, r.top), Offset(r.right, r.bottom))
+        if (g.isDiamond) {
+            val half = r.width() / 2f / 1.4142f
+            rotate(45f, Offset(r.centerX(), r.centerY())) {
+                drawRect(brush, Offset(r.centerX() - half, r.centerY() - half), Size(half * 2, half * 2))
+            }
+        } else {
+            drawRect(Color(0x33000000), Offset(r.left + 2f, r.top + 3f), Size(r.width(), r.height()))
+            drawRect(brush, Offset(r.left, r.top), Size(r.width(), r.height()))
+            if (style == PaperStyle.SAJIN || style == PaperStyle.MIAOJIN) {
+                drawRect(Hue.Gold.copy(alpha = 0.55f), Offset(r.left, r.top), Size(r.width(), r.height()), style = Stroke(max(1f, r.width() * 0.04f)))
+            }
+        }
+    }
+}
+
+// ======================================================================= 墨宝面板
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Tools(
-    ink: Float, dipTick: Int, strokes: Int,
-    brush: BrushType, onBrush: (BrushType) -> Unit,
-    inkTone: InkTone, onInk: (InkTone) -> Unit,
-    paper: WritePaper, onPaper: (WritePaper) -> Unit,
-    grid: GridStyle, onGrid: (GridStyle) -> Unit,
-    cell: Float, onCell: (Float) -> Unit,
-    trace: String, onTrace: (String) -> Unit,
-    onDip: () -> Unit, onUndo: () -> Unit, onClear: () -> Unit, onSeal: () -> Unit,
-    view: BrushCanvasView?,
+private fun InkPanel(
+    vm: AppViewModel,
+    ink: Float,
+    dipTick: Int,
+    n: Int,
+    textLen: Int,
+    onDip: () -> Unit,
+    onInkTone: (InkTone) -> Unit,
+    onUndo: () -> Unit,
+    onClear: () -> Unit,
+    onSeal: () -> Unit,
+    onSave: () -> Unit,
+    onToDoor: () -> Unit,
+    onSaveWork: () -> Unit,
+    modifier: Modifier,
 ) {
-    val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var askClear by remember { mutableStateOf(false) }
-    var pendingSave by remember { mutableStateOf(false) }
-
-    fun doSave() {
-        val v = view ?: return
-        val bmp = v.export(includeGuides = false)
-        scope.launch {
-            val ok = withContext(Dispatchers.IO) { ImageExporter.saveToGallery(ctx, bmp, "moyun") }
-            android.widget.Toast.makeText(ctx, if (ok) "墨宝已存入相册「墨韵对联」" else "保存失败", android.widget.Toast.LENGTH_SHORT).show()
-        }
-    }
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted && pendingSave) doSave()
-        pendingSave = false
-    }
-
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        // 砚台与笔
-        PaperCard {
+    val w = vm.write
+    val open = w.panelOpen
+    Surface(
+        modifier = modifier.padding(horizontal = 8.dp).padding(bottom = 8.dp),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.97f),
+        shadowElevation = 10.dp,
+        border = BorderStroke(1.dp, Hue.Gold.copy(alpha = 0.4f)),
+    ) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            // 收起时只留这一行
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Inkstone(ink, dipTick, inkTone, onDip, Modifier.size(width = 128.dp, height = 96.dp))
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("墨量", style = MaterialTheme.typography.labelMedium)
-                    InkMeter(ink, Modifier.fillMaxWidth().height(10.dp))
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        when {
-                            ink > 0.6f -> "笔酣墨饱"
-                            ink > 0.3f -> "墨渐枯，可写飞白"
-                            ink > 0.01f -> "墨将尽，点砚台蘸墨"
-                            else -> "笔已干"
-                        },
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                Box(
+                    Modifier.size(width = 30.dp, height = 52.dp).clip(RoundedCornerShape(8.dp))
+                        .clickable { w.panelOpen = !open },
+                    contentAlignment = Alignment.Center,
+                ) { BrushGlyph(w.brush, MaterialTheme.colorScheme.onSurface, Modifier.size(width = 18.dp, height = 44.dp)) }
+                Spacer(Modifier.width(8.dp))
+                Column(Modifier.weight(1f).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { w.panelOpen = !open }) {
+                    Text("${w.brush.label} · ${w.inkTone.label}", fontSize = 13.sp, maxLines = 1)
+                    Spacer(Modifier.height(5.dp))
+                    InkMeter(ink, Modifier.fillMaxWidth().height(7.dp))
+                }
+                Spacer(Modifier.width(8.dp))
+                Inkstone(ink, dipTick, w.inkTone, onDip, Modifier.size(width = 66.dp, height = 52.dp))
+                IconButton(onClick = onUndo) { Icon(Icons.AutoMirrored.Outlined.Undo, "撤销") }
+                IconButton(onClick = { w.panelOpen = !open }) {
+                    Icon(if (open) Icons.Outlined.ExpandMore else Icons.Outlined.ExpandLess, if (open) "收起墨宝" else "展开墨宝")
                 }
             }
-        }
-
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            FilledTonalIconButton(onClick = onUndo, enabled = strokes > 0) { Icon(Icons.AutoMirrored.Outlined.Undo, "撤销") }
-            FilledTonalIconButton(onClick = { askClear = true }, enabled = strokes > 0) { Icon(Icons.Outlined.DeleteSweep, "清空") }
-            FilledTonalIconButton(onClick = onSeal) { Text("印", fontFamily = calligraphy(), fontSize = 18.sp, color = Hue.Cinnabar) }
-            Spacer(Modifier.weight(1f))
-            FilledTonalIconButton(onClick = {
-                if (ImageExporter.needsLegacyPermission) { pendingSave = true; permission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE) } else doSave()
-            }) { Icon(Icons.Outlined.Download, "保存") }
-            FilledTonalIconButton(onClick = { view?.let { ImageExporter.share(ctx, it.export(false), "moyun") } }) { Icon(Icons.Outlined.Share, "分享") }
-        }
-
-        PaperCard {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("笔", fontFamily = calligraphy(), fontSize = 18.sp)
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    BrushType.entries.forEach { b -> BrushChip(b, brush == b) { onBrush(b) } }
-                }
-                Text("墨", fontFamily = calligraphy(), fontSize = 18.sp)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    InkTone.entries.forEach { t ->
-                        Swatch(t.label, Brush.radialGradient(listOf(Color(t.color).copy(alpha = t.alpha), Color(t.color))), inkTone == t) { onInk(t) }
+            AnimatedVisibility(open, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                Column(
+                    Modifier.heightIn(max = 330.dp).verticalScroll(rememberScrollState()).padding(top = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    HorizontalDivider(color = Hue.Gold.copy(alpha = 0.3f))
+                    PanelLabel("笔")
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        BrushType.entries.forEach { b -> BrushChip(b, w.brush == b) { w.brush = b } }
                     }
+                    PanelLabel("墨")
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        InkTone.entries.forEach { t ->
+                            Swatch(t.label, Brush.radialGradient(listOf(Color(t.color).copy(alpha = t.alpha), Color(t.color))), w.inkTone == t) { onInkTone(t) }
+                        }
+                    }
+                    if (w.target != WriteTarget.FU) {
+                        PanelLabel("字数")
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            val sheet = w.sheet()
+                            Stepper(n, 1, 15) { v -> sheet.cellsOverride = v; if (w.focus >= v) w.focus = v - 1 }
+                            Spacer(Modifier.width(12.dp))
+                            CnChip(if (textLen > 0) "按联文 $textLen 字" else "按联文", sheet.cellsOverride == null) {
+                                sheet.cellsOverride = null
+                            }
+                        }
+                        Text("字格按字数自动排布，纸的长短随之变化。", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    PanelLabel("纸")
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        PaperStyle.entries.forEach { p -> CnChip(p.label, w.paper == p) { w.paper = p } }
+                    }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        GridStyle.entries.forEach { g -> CnChip(g.label, w.grid == g) { w.grid = g } }
+                    }
+                    PanelLabel("临摹")
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TraceMode.entries.forEach { m -> CnChip(m.label, w.traceMode == m) { w.traceMode = m } }
+                    }
+                    HorizontalDivider(color = Hue.Gold.copy(alpha = 0.3f))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ActionChip("钤印", null, onSeal)
+                        ActionChip("贴到门上", Icons.Outlined.DoorFront, onToDoor)
+                        ActionChip("存入作品集", Icons.Outlined.CollectionsBookmark, onSaveWork)
+                        ActionChip("存这张到相册", Icons.Outlined.Download, onSave)
+                        ActionChip("清空这张", Icons.Outlined.DeleteSweep, onClear)
+                    }
+                    Spacer(Modifier.height(4.dp))
                 }
-                Text("纸", fontFamily = calligraphy(), fontSize = 18.sp)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    WritePaper.entries.forEach { p -> CnChip(p.label, paper == p) { onPaper(p) } }
-                }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    GridStyle.entries.forEach { g -> CnChip(g.label, grid == g) { onGrid(g) } }
-                }
-                Text("字格大小 ${cell.toInt()}dp", style = MaterialTheme.typography.labelMedium)
-                Slider(
-                    cell, onCell, valueRange = 90f..280f,
-                    colors = SliderDefaults.colors(thumbColor = Hue.Cinnabar, activeTrackColor = Hue.Cinnabar),
-                )
-                OutlinedTextField(
-                    trace, { onTrace(it.take(32)) },
-                    label = { Text("临摹范字（可选）") },
-                    placeholder = { Text("如：福 或 天增岁月人增寿") },
-                    singleLine = true, modifier = Modifier.fillMaxWidth(),
-                )
             }
         }
     }
+}
 
-    if (askClear) {
-        AlertDialog(
-            onDismissRequest = { askClear = false },
-            title = { Text("清空这张纸？") },
-            text = { Text("纸上所有笔画和印章都会擦掉，之后不能撤销。") },
-            confirmButton = { TextButton(onClick = { onClear(); askClear = false }) { Text("清空", color = Hue.Cinnabar) } },
-            dismissButton = { TextButton(onClick = { askClear = false }) { Text("留着") } },
-        )
+@Composable
+private fun PanelLabel(t: String) {
+    Text(t, fontFamily = calligraphy(), fontSize = 18.sp, color = MaterialTheme.colorScheme.primary)
+}
+
+@Composable
+private fun ActionChip(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector?, onClick: () -> Unit) {
+    Row(
+        Modifier.clip(RoundedCornerShape(20.dp)).border(1.dp, Hue.Gold.copy(alpha = 0.6f), RoundedCornerShape(20.dp))
+            .clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (icon != null) {
+            Icon(icon, null, Modifier.size(18.dp), tint = Hue.Cinnabar)
+            Spacer(Modifier.width(5.dp))
+        } else {
+            Seal("印", 18.dp)
+            Spacer(Modifier.width(5.dp))
+        }
+        Text(label, fontSize = 13.sp)
     }
+}
+
+@Composable
+fun Stepper(value: Int, min: Int, max: Int, onChange: (Int) -> Unit) {
+    Row(
+        Modifier.clip(RoundedCornerShape(22.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        TextButton(onClick = { if (value > min) onChange(value - 1) }, enabled = value > min) { Text("－", fontSize = 18.sp) }
+        Text("$value", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.width(30.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        TextButton(onClick = { if (value < max) onChange(value + 1) }, enabled = value < max) { Text("＋", fontSize = 18.sp) }
+    }
+}
+
+@Composable
+private fun Pill(text: String) {
+    Text(
+        text, color = Color(0xFFF5E6C8), fontSize = 13.sp, fontFamily = calligraphy(),
+        modifier = Modifier.background(Color(0xB31C1B19), RoundedCornerShape(16.dp)).padding(horizontal = 12.dp, vertical = 6.dp),
+    )
+}
+
+@Composable
+private fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
+    Row(Modifier.clip(RoundedCornerShape(16.dp)).background(Color(0xB31C1B19)).padding(3.dp)) {
+        options.forEachIndexed { i, o ->
+            val sel = i == selected
+            Text(
+                o, fontSize = 13.sp,
+                color = if (sel) Color.White else Color(0xFFD9CBB0),
+                modifier = Modifier.clip(RoundedCornerShape(13.dp)).background(if (sel) Hue.Cinnabar else Color.Transparent)
+                    .clickable { onSelect(i) }.padding(horizontal = 12.dp, vertical = 5.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun RoundTool(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
+    Row(
+        Modifier.clip(RoundedCornerShape(16.dp)).background(Color(0xB31C1B19)).clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, Modifier.size(16.dp), tint = Hue.Gold)
+        Spacer(Modifier.width(3.dp))
+        Text(label, fontSize = 13.sp, color = Color(0xFFF5E6C8))
+    }
+}
+
+@Composable
+private fun NavArrow(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    Box(
+        modifier.padding(6.dp).size(44.dp).clip(CircleShape)
+            .background(Color(if (enabled) 0x991C1B19 else 0x401C1B19))
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { Icon(icon, label, tint = if (enabled) Color.White else Color(0x80FFFFFF)) }
 }
 
 @Composable
@@ -338,19 +674,22 @@ private fun BrushChip(b: BrushType, selected: Boolean, onClick: () -> Unit) {
 
 /** 画一支毛笔：竹杆 + 笔头，笔头粗细按笔种区分。 */
 @Composable
-private fun BrushGlyph(b: BrushType, color: Color, modifier: Modifier) {
+fun BrushGlyph(b: BrushType, color: Color, modifier: Modifier) {
     Canvas(modifier) {
         val w = size.width
         val h = size.height
-        val headW = w * (0.28f + b.sizeDp / 56f * 0.5f)
+        val headW = w * (0.28f + b.sizeDp / 48f * 0.55f)
         val shaftW = w * 0.18f
-        drawRoundRect(Color(0xFFC79A5B), Offset((w - shaftW) / 2, 0f), Size(shaftW, h * 0.62f), CornerRadius(shaftW / 2))
+        drawRoundRect(
+            Brush.horizontalGradient(listOf(Color(0xFFB0854A), Color(0xFFD9B47A), Color(0xFFA67A40))),
+            Offset((w - shaftW) / 2, 0f), Size(shaftW, h * 0.62f), CornerRadius(shaftW / 2),
+        )
         drawRect(color.copy(alpha = 0.5f), Offset((w - shaftW * 1.4f) / 2, h * 0.58f), Size(shaftW * 1.4f, h * 0.06f))
         val p = Path().apply {
             moveTo((w - headW) / 2, h * 0.64f)
             lineTo((w + headW) / 2, h * 0.64f)
-            quadraticBezierTo((w + headW) / 2, h * 0.86f, w / 2, h)
-            quadraticBezierTo((w - headW) / 2, h * 0.86f, (w - headW) / 2, h * 0.64f)
+            quadraticTo((w + headW) / 2, h * 0.86f, w / 2, h)
+            quadraticTo((w - headW) / 2, h * 0.86f, (w - headW) / 2, h * 0.64f)
             close()
         }
         drawPath(p, Color(0xFF1A1714))
@@ -365,11 +704,11 @@ private fun BrushGlyph(b: BrushType, color: Color, modifier: Modifier) {
 fun Inkstone(ink: Float, dipTick: Int, tone: InkTone, onDip: () -> Unit, modifier: Modifier) {
     val dip = remember { Animatable(0f) }
     val shown by animateFloatAsState(ink, tween(500, easing = FastOutSlowInEasing), label = "ink")
-    androidx.compose.runtime.LaunchedEffect(dipTick) {
+    LaunchedEffect(dipTick) {
         if (dipTick > 0) {
             dip.snapTo(0f)
-            dip.animateTo(1f, tween(220))
-            dip.animateTo(0f, tween(380, easing = FastOutSlowInEasing))
+            dip.animateTo(1f, tween(200))
+            dip.animateTo(0f, tween(360, easing = FastOutSlowInEasing))
         }
     }
     Box(
@@ -379,10 +718,8 @@ fun Inkstone(ink: Float, dipTick: Int, tone: InkTone, onDip: () -> Unit, modifie
         Canvas(Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
-            // 砚身
             drawOval(Brush.verticalGradient(listOf(Color(0xFF4B4741), Color(0xFF26231F))), Offset(0f, h * 0.18f), Size(w, h * 0.78f))
-            drawOval(Color(0x33FFFFFF), Offset(w * 0.06f, h * 0.22f), Size(w * 0.88f, h * 0.66f), style = androidx.compose.ui.graphics.drawscope.Stroke(1.5f))
-            // 墨池
+            drawOval(Color(0x33FFFFFF), Offset(w * 0.06f, h * 0.22f), Size(w * 0.88f, h * 0.66f), style = Stroke(1.5f))
             val poolColor = Color(tone.color)
             val depth = 0.35f + 0.65f * shown
             drawOval(
@@ -392,28 +729,20 @@ fun Inkstone(ink: Float, dipTick: Int, tone: InkTone, onDip: () -> Unit, modifie
                 ),
                 Offset(w * 0.16f, h * 0.34f), Size(w * 0.68f, h * 0.46f),
             )
-            // 墨面高光
             drawOval(Color.White.copy(alpha = 0.16f * shown), Offset(w * 0.3f, h * 0.4f), Size(w * 0.22f, h * 0.07f))
         }
-        // 蘸墨的笔
         Box(
             Modifier
-                .size(width = 18.dp, height = 56.dp)
+                .size(width = 14.dp, height = 40.dp)
                 .graphicsLayer {
-                    translationY = (-30f + 26f * dip.value) * density
-                    translationX = 22f * density
+                    translationY = (-18f + 18f * dip.value) * density
+                    translationX = 18f * density
                     rotationZ = 18f
                 },
-        ) {
-            BrushGlyph(BrushType.ZHONG_KAI, Color.White, Modifier.fillMaxSize())
-        }
+        ) { BrushGlyph(BrushType.ZHONG_KAI, Color.White, Modifier.fillMaxSize()) }
         Text(
-            "蘸墨",
-            fontFamily = calligraphy(),
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Normal,
-            color = Hue.Gold,
-            modifier = Modifier.align(Alignment.BottomStart).padding(start = 4.dp).rotate(-4f),
+            "蘸墨", fontFamily = calligraphy(), fontSize = 12.sp, color = Hue.Gold,
+            modifier = Modifier.align(Alignment.BottomStart).padding(start = 2.dp).rotate(-4f),
         )
     }
 }

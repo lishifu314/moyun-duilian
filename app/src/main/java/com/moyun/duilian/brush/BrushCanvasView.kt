@@ -1,54 +1,59 @@
 package com.moyun.duilian.brush
 
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.Picture
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.os.Build
+import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
+import android.view.animation.PathInterpolator
 import androidx.input.motionprediction.MotionEventPredictor
 import com.moyun.duilian.fonts.CalligraphyFont
+import com.moyun.duilian.render.PaperStyle
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.random.Random
 
+/** 临摹提示：无、字体范字、笔顺描红。 */
+enum class TraceMode(val label: String) { NONE("不临摹"), FONT("范字"), STROKES("笔顺描红") }
+
 /**
- * 手写画布。
+ * 手写画布。显示一张纸（上联、下联、横批或福字），可整条看，也可逐字放大写。
  *
  * 流畅的做法：
- * 1. 墨迹画在一张离屏位图上，每次只增量画新来的点，onDraw 只是贴图；
- * 2. 读取 MotionEvent 的历史点（getHistoricalX），高刷屏和手写笔不丢点；
- * 3. 按下时 requestUnbufferedDispatch，跳过系统按帧合批，降低延迟；
- * 4. 用 MotionEventPredictor 预测下一两帧的位置，先画一段「预览墨」，抬笔或新点到达后丢弃。
+ * 1. 写完的墨迹存在 Sheet 的图块里（每格一块），屏幕上只是贴图，不重算；
+ * 2. 正在写的这一笔画在屏幕大小的「活动层」上，活动层再切成 256 像素的小块，
+ *    每来一批点只更新碰到的一两块，GPU 上传量很小；
+ * 3. 读取 MotionEvent 的历史点，高刷屏和手写笔不丢点；按下时 requestUnbufferedDispatch 降低延迟；
+ * 4. 用 MotionEventPredictor 预测下一两帧的位置，直接在屏幕画布上画一小段预测墨，下一帧自动消失。
  */
 class BrushCanvasView(context: Context) : View(context) {
 
     interface Listener {
         fun onInkChanged(ink: Float)
-        fun onStrokeCountChanged(count: Int)
         fun onInkEmpty()
         fun onSealPlaced()
+        fun onStrokeEnd()
+        fun onDemoFinished()
     }
 
     var listener: Listener? = null
 
-    var brush: BrushType = BrushType.ZHONG_KAI
+    var brush: BrushType = BrushType.DA_KAI
     var inkTone: InkTone = InkTone.THICK
-    var paper: WritePaper = WritePaper.XUAN
-        set(value) { field = value; rebuildBackground(); invalidate() }
-    var grid: GridStyle = GridStyle.MI
-        set(value) { field = value; rebuildBackground(); invalidate() }
-    var traceText: String = ""
-        set(value) { field = value; rebuildBackground(); invalidate() }
-    var traceFont: CalligraphyFont = CalligraphyFont.KAI
-        set(value) { field = value; rebuildBackground(); invalidate() }
-    /** 字格边长（dp） */
-    var cellDp: Float = 150f
-        set(value) { field = value; rebuildBackground(); invalidate() }
-
-    /** 盖章模式：下一次点按放置印章 */
     var sealMode = false
     var sealText = "墨韵"
 
@@ -56,27 +61,112 @@ class BrushCanvasView(context: Context) : View(context) {
         private set
 
     private val density = resources.displayMetrics.density
-    private var inkLayer: Bitmap? = null
-    private var inkCanvas: Canvas? = null
-    private var background: Bitmap? = null
-    private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
 
-    private val strokes = ArrayList<Any>() // StrokeRecord 或 SealRecord，按时间顺序
+    // ------------------------------------------------------------ 绑定的纸
+    private var sheet: Sheet? = null
+    private var geometry: SheetGeometry? = null
+    private var paper: PaperStyle = PaperStyle.XUAN
+    private var grid: GridStyle = GridStyle.MI
+    private var traceMode: TraceMode = TraceMode.FONT
+    private var traceText: String = ""
+    private var traceTypeface: Typeface = Typeface.DEFAULT
+    private var traceStrokes: Map<Char, StrokeData> = emptyMap()
+    private var focus: Int = -1
+
+    /** 被底部面板等遮住的边距（像素），纸会避开这些区域居中。 */
+    private var insetTop = 0f
+    private var insetBottom = 0f
+    private var insetEnd = 0f
+
+    // ------------------------------------------------------------ 视口
+    private var s = 1f
+    private var ox = 0f
+    private var oy = 0f
+    private var animator: ValueAnimator? = null
+    private var animating = false
+
+    // ------------------------------------------------------------ 位图
+    private var desk: Bitmap? = null
+    private var paperBmp: Bitmap? = null
+    private var paperBmpScale = 1f
+    private var viewBg: Bitmap? = null
+    private var viewBgValid = false
+    private val bmpPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val clip = Path()
+    private val matrix = Matrix()
+
+    // ------------------------------------------------------------ 正在写的一笔
+    private val liveTiles = HashMap<Int, Bitmap>()
+    private val liveCanvas = Canvas()
+    private val picture = Picture()
     private var current: StrokeBuilder? = null
     private var currentPoints = ArrayList<InkPoint>()
     private var currentInkStart = 1f
     private var currentSeed = 0
+    private var currentScale = 1f
 
     private val predictor: MotionEventPredictor? = runCatching { MotionEventPredictor.newInstance(this) }.getOrNull()
-    private var predicted: MotionEvent? = null
-    private var previewLayer: Bitmap? = null
-    private var previewCanvas: Canvas? = null
+    private val predX = FloatArray(8)
+    private val predY = FloatArray(8)
+    private var predN = 0
 
     private val sealTypeface: Typeface by lazy { CalligraphyFont.typeface(context, CalligraphyFont.SONG) }
+
+    // ------------------------------------------------------------ 笔顺演示
+    private var demo: StrokeData? = null
+    private var demoStart = 0L
+    private var demoDurations = LongArray(0)
+    private val demoPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val demoPath = Path()
 
     init {
         isFocusable = true
         setLayerType(LAYER_TYPE_HARDWARE, null)
+    }
+
+    // ============================================================ 配置
+
+    fun setInsets(top: Float, bottom: Float, end: Float) {
+        if (top == insetTop && bottom == insetBottom && end == insetEnd) return
+        insetTop = top; insetBottom = bottom; insetEnd = end
+        relayout(animate = true)
+    }
+
+    fun bind(
+        sheet: Sheet,
+        geometry: SheetGeometry,
+        paper: PaperStyle,
+        grid: GridStyle,
+        traceMode: TraceMode,
+        traceText: String,
+        traceTypeface: Typeface,
+        traceStrokes: Map<Char, StrokeData>,
+        focus: Int,
+    ) {
+        val sheetChanged = this.sheet !== sheet || this.geometry?.n != geometry.n
+        val paperChanged = sheetChanged || this.paper != paper
+        val focusChanged = this.focus != focus
+        val guideChanged = this.grid != grid || this.traceMode != traceMode || this.traceText != traceText ||
+            this.traceTypeface != traceTypeface || this.traceStrokes != traceStrokes
+        if (!sheetChanged && !paperChanged && !focusChanged && !guideChanged) return
+        if (sheetChanged) cancelStroke()
+        this.sheet = sheet
+        this.geometry = geometry
+        this.paper = paper
+        this.grid = grid
+        this.traceMode = traceMode
+        this.traceText = traceText
+        this.traceTypeface = traceTypeface
+        this.traceStrokes = traceStrokes
+        this.focus = focus
+        if (paperChanged) buildPaperBitmap()
+        if (sheetChanged || focusChanged) {
+            stopDemo()
+            relayout(animate = !sheetChanged)
+        } else {
+            viewBgValid = false
+            invalidate()
+        }
     }
 
     fun dip() {
@@ -85,103 +175,232 @@ class BrushCanvasView(context: Context) : View(context) {
     }
 
     fun undo() {
-        if (strokes.isEmpty()) return
-        strokes.removeAt(strokes.size - 1)
-        redrawAll()
-        listener?.onStrokeCountChanged(strokes.size)
+        val sh = sheet ?: return
+        if (sh.undo(sealTypeface)) invalidate()
     }
 
     fun clear() {
-        strokes.clear()
-        redrawAll()
-        listener?.onStrokeCountChanged(0)
+        sheet?.clear()
+        invalidate()
     }
 
-    val strokeCount: Int get() = strokes.size
-
-    /** 导出：纸 + 墨（可选不含字格与临摹字）。 */
-    fun export(includeGuides: Boolean): Bitmap {
-        val w = max(1, width)
-        val h = max(1, height)
-        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val c = Canvas(out)
-        if (includeGuides) {
-            background?.let { c.drawBitmap(it, 0f, 0f, null) }
-        } else {
-            PaperPainter.draw(c, w, h, paper, GridStyle.NONE, cellDp * density, density)
-        }
-        inkLayer?.let { c.drawBitmap(it, 0f, 0f, null) }
-        return out
-    }
+    // ============================================================ 视口与背景
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         if (w <= 0 || h <= 0) return
-        inkLayer = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        inkCanvas = Canvas(inkLayer!!)
-        previewLayer = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        previewCanvas = Canvas(previewLayer!!)
-        rebuildBackground()
-        redrawAll()
+        desk?.recycle()
+        desk = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { SheetPainter.drawDesk(Canvas(it), w, h, density) }
+        viewBg?.recycle()
+        viewBg = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        clearLive()
+        relayout(animate = false)
     }
 
-    private fun rebuildBackground() {
-        if (width <= 0 || height <= 0) return
-        val bg = background?.takeIf { it.width == width && it.height == height }
-            ?: Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        val c = Canvas(bg)
-        val cell = cellDp * density
-        PaperPainter.draw(c, width, height, paper, grid, cell, density)
-        PaperPainter.drawTrace(c, width, height, traceText, CalligraphyFont.typeface(context, traceFont), cell, paper)
-        background = bg
+    private fun targetViewport(): FloatArray? {
+        val g = geometry ?: return null
+        if (width <= 0 || height <= 0) return null
+        val pad = 18f * density
+        val aw = width - insetEnd - 2 * pad
+        val ah = height - insetTop - insetBottom - 2 * pad
+        if (aw <= 0 || ah <= 0) return null
+        val r = if (focus >= 0) g.focusRect(focus) else RectF(0f, 0f, g.width, g.height)
+        val sc = min(aw / r.width(), ah / r.height())
+        val cx = pad + aw / 2f
+        val cy = insetTop + pad + ah / 2f
+        return floatArrayOf(sc, cx - r.centerX() * sc, cy - r.centerY() * sc)
     }
 
-    private fun redrawAll() {
-        val layer = inkLayer ?: return
-        layer.eraseColor(0)
-        val c = inkCanvas ?: return
-        for (s in strokes) {
-            when (s) {
-                is StrokeRecord -> {
-                    val b = StrokeBuilder(c, s.brush, s.ink, s.density, s.inkAtStart, s.seed, paper == WritePaper.XUAN)
-                    s.points.forEach(b::add)
-                    b.finish()
-                }
-                is SealRecord -> SealPainter.draw(c, s, sealTypeface)
+    private fun relayout(animate: Boolean) {
+        val t = targetViewport() ?: return
+        // 图块分辨率：按逐字放大时一格的大小来定，写完的字始终清晰
+        sheet?.let { sh ->
+            val g = geometry
+            if (g != null) {
+                val pad = 18f * density
+                val fr = g.focusRect(0)
+                val fs = min((width - insetEnd - 2 * pad) / fr.width(), (height - insetTop - insetBottom - 2 * pad) / fr.height())
+                sh.ensureTilePx(ceil(max(fs, t[0])).toInt(), sealTypeface)
             }
         }
-        invalidate()
+        animator?.cancel()
+        if (!animate || s <= 0f || current != null) {
+            s = t[0]; ox = t[1]; oy = t[2]
+            animating = false
+            viewBgValid = false
+            invalidate()
+            return
+        }
+        val s0 = s; val x0 = ox; val y0 = oy
+        animating = true
+        animator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 280
+            interpolator = PathInterpolator(0.2f, 0f, 0f, 1f)
+            addUpdateListener {
+                val f = it.animatedValue as Float
+                s = s0 + (t[0] - s0) * f
+                ox = x0 + (t[1] - x0) * f
+                oy = y0 + (t[2] - y0) * f
+                invalidate()
+            }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: android.animation.Animator) {
+                    s = t[0]; ox = t[1]; oy = t[2]
+                    animating = false
+                    viewBgValid = false
+                    invalidate()
+                }
+            })
+            start()
+        }
     }
+
+    private fun buildPaperBitmap() {
+        val g = geometry ?: return
+        paperBmp?.recycle()
+        // 每格约 400 像素，整张不超过约 800 万像素
+        var sc = 400f
+        val area = g.width * g.height
+        if (area * sc * sc > 8_000_000f) sc = kotlin.math.sqrt(8_000_000f / area)
+        paperBmpScale = sc
+        val w = ceil(g.width * sc).toInt()
+        val h = ceil(g.height * sc).toInt()
+        paperBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also {
+            SheetPainter.drawPaper(Canvas(it), g, 0f, 0f, sc, paper, seed = g.target.ordinal + 1, shadow = false)
+        }
+        viewBgValid = false
+    }
+
+    private fun drawPaper(c: Canvas) {
+        val g = geometry ?: return
+        val pb = paperBmp ?: return
+        // 纸影
+        val r = SheetPainter.paperRect(g, ox, oy, s)
+        shadowPaint.color = Color.argb(70, 0, 0, 0)
+        if (g.isDiamond) {
+            c.save()
+            c.rotate(45f, r.centerX(), r.centerY())
+            val half = r.width() / 2f / 1.4142f
+            c.drawRect(r.centerX() - half + s * 0.03f, r.centerY() - half + s * 0.05f, r.centerX() + half + s * 0.05f, r.centerY() + half + s * 0.06f, shadowPaint)
+            c.restore()
+        } else {
+            c.drawRect(r.left + s * 0.02f, r.top + s * 0.04f, r.right + s * 0.04f, r.bottom + s * 0.05f, shadowPaint)
+        }
+        matrix.reset()
+        matrix.setScale(s / paperBmpScale, s / paperBmpScale)
+        matrix.postTranslate(ox, oy)
+        c.drawBitmap(pb, matrix, bmpPaint)
+    }
+
+    private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        maskFilter = android.graphics.BlurMaskFilter(10f * resources.displayMetrics.density, android.graphics.BlurMaskFilter.Blur.NORMAL)
+    }
+
+    private fun rebuildViewBg() {
+        val bg = viewBg ?: return
+        val g = geometry ?: return
+        val c = Canvas(bg)
+        desk?.let { c.drawBitmap(it, 0f, 0f, null) } ?: c.drawColor(Color.rgb(0x2E, 0x29, 0x25))
+        drawPaper(c)
+        SheetPainter.drawGrid(c, g, ox, oy, s, grid, paper, density, highlight = if (focus >= 0) -1 else -1)
+        when (traceMode) {
+            TraceMode.FONT -> SheetPainter.drawTrace(c, g, ox, oy, s, traceText, traceTypeface, paper)
+            TraceMode.STROKES -> drawStrokeTrace(c, g)
+            TraceMode.NONE -> Unit
+        }
+        viewBgValid = true
+    }
+
+    private val tracePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val numPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; isFakeBoldText = true }
+
+    /** 笔顺描红：浅色字形轮廓 + 每笔起笔处标序号。 */
+    private fun drawStrokeTrace(c: Canvas, g: SheetGeometry) {
+        val red = paper.red || g.isDiamond
+        for (i in 0 until min(g.n, traceText.length)) {
+            val data = traceStrokes[traceText[i]]
+            val cr = g.cell(i)
+            if (data == null) {
+                SheetPainter.drawTrace(c, g, ox, oy, s, traceText, traceTypeface, paper)
+                return
+            }
+            c.save()
+            c.translate(ox + cr.left * s, oy + cr.top * s)
+            val k = cr.width() * s / 1024f
+            c.scale(k, k)
+            tracePaint.style = Paint.Style.FILL
+            tracePaint.color = if (red) Color.argb(70, 255, 230, 200) else Color.argb(48, 180, 40, 30)
+            for (o in data.outlines) c.drawPath(o, tracePaint)
+            numPaint.textSize = 64f
+            numPaint.color = if (red) Color.argb(170, 255, 236, 200) else Color.argb(150, 190, 50, 40)
+            for ((n, m) in data.medians.withIndex()) {
+                val p0 = m.firstOrNull() ?: continue
+                c.drawText((n + 1).toString(), p0.x, p0.y + 22f, numPaint)
+            }
+            c.restore()
+        }
+    }
+
+    private fun paperClip(): Path {
+        val g = geometry ?: return clip
+        clip.reset()
+        val r = SheetPainter.paperRect(g, ox, oy, s)
+        if (g.isDiamond) {
+            clip.moveTo(r.centerX(), r.top)
+            clip.lineTo(r.right, r.centerY())
+            clip.lineTo(r.centerX(), r.bottom)
+            clip.lineTo(r.left, r.centerY())
+            clip.close()
+        } else {
+            clip.addRect(r, Path.Direction.CW)
+        }
+        return clip
+    }
+
+    // ============================================================ 绘制
 
     override fun onDraw(canvas: Canvas) {
-        background?.let { canvas.drawBitmap(it, 0f, 0f, bitmapPaint) }
-        inkLayer?.let { canvas.drawBitmap(it, 0f, 0f, bitmapPaint) }
-        if (predicted != null) previewLayer?.let { canvas.drawBitmap(it, 0f, 0f, bitmapPaint) }
+        val sh = sheet ?: run { canvas.drawColor(Color.rgb(0x2E, 0x29, 0x25)); return }
+        if (animating) {
+            desk?.let { canvas.drawBitmap(it, 0f, 0f, null) }
+            drawPaper(canvas)
+        } else {
+            if (!viewBgValid) rebuildViewBg()
+            viewBg?.let { canvas.drawBitmap(it, 0f, 0f, null) }
+        }
+        canvas.save()
+        canvas.clipPath(paperClip())
+        sh.drawInk(canvas, ox, oy, s)
+        for ((k, b) in liveTiles) {
+            canvas.drawBitmap(b, (k % LIVE_COLS) * LIVE_T.toFloat(), (k / LIVE_COLS) * LIVE_T.toFloat(), null)
+        }
+        val cur = current
+        if (cur != null && predN > 0) cur.previewTo(canvas, predX, predY, predN)
+        canvas.restore()
+        if (demo != null) drawDemo(canvas)
     }
 
+    // ============================================================ 书写
+
     private fun pressureOf(e: MotionEvent, pos: Int = -1): Float {
-        val stylus = e.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS
-        if (!stylus) return -1f
+        if (e.getToolType(0) != MotionEvent.TOOL_TYPE_STYLUS) return -1f
         return if (pos < 0) e.pressure else e.getHistoricalPressure(pos)
     }
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        val c = inkCanvas ?: return false
-        // 只认第一根手指，避免手掌误触
+        val sh = sheet ?: return false
         if (event.getToolType(0) == MotionEvent.TOOL_TYPE_ERASER) return true
-
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) requestUnbufferedDispatch(event)
                 parent?.requestDisallowInterceptTouchEvent(true)
+                if (animating) animator?.end()
+                if (demo != null) stopDemo()
                 if (sealMode) {
-                    val seal = SealRecord(event.x, event.y, sealText, max(cellDp * density * 0.38f, 44f * density), Random.nextInt())
-                    SealPainter.draw(c, seal, sealTypeface)
-                    strokes += seal
+                    sh.add(SealRecord((event.x - ox) / s, (event.y - oy) / s, sealText, 0.2f, Random.nextInt()), sealTypeface)
                     sealMode = false
                     listener?.onSealPlaced()
-                    listener?.onStrokeCountChanged(strokes.size)
                     invalidate()
                     return true
                 }
@@ -189,65 +408,228 @@ class BrushCanvasView(context: Context) : View(context) {
                 predictor?.record(event)
                 currentSeed = Random.nextInt()
                 currentInkStart = ink
-                currentPoints = ArrayList()
-                current = StrokeBuilder(c, brush, inkTone, density, ink, currentSeed, paper == WritePaper.XUAN)
-                addPoint(InkPoint(event.x, event.y, event.eventTime, pressureOf(event)))
-                invalidate()
+                currentScale = s
+                currentPoints = ArrayList(256)
+                current = StrokeBuilder(liveCanvas, brush, inkTone, s / CELL_REF, ink, currentSeed, paper == PaperStyle.XUAN)
+                addPoints(event, includeHistory = false)
             }
             MotionEvent.ACTION_MOVE -> {
                 val b = current ?: return true
                 predictor?.record(event)
-                for (h in 0 until event.historySize) {
-                    addPoint(InkPoint(event.getHistoricalX(h), event.getHistoricalY(h), event.getHistoricalEventTime(h), pressureOf(event, h)))
-                }
-                addPoint(InkPoint(event.x, event.y, event.eventTime, pressureOf(event)))
+                addPoints(event, includeHistory = true)
                 ink = b.inkLeft
-                drawPrediction()
-                invalidate()
+                predict()
+                reportInk()
             }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+            MotionEvent.ACTION_UP -> {
                 val b = current ?: return true
-                if (event.actionMasked == MotionEvent.ACTION_UP) {
-                    addPoint(InkPoint(event.x, event.y, event.eventTime, pressureOf(event)))
-                }
-                b.finish()
-                ink = b.inkLeft
-                strokes += StrokeRecord(currentPoints, b.brush, b.ink, currentInkStart, currentSeed, density)
-                current = null
-                predicted?.recycle()
-                predicted = null
-                listener?.onInkChanged(ink)
-                listener?.onStrokeCountChanged(strokes.size)
-                invalidate()
+                addPoints(event, includeHistory = true)
+                commitStroke(b)
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                val b = current ?: return true
+                commitStroke(b)
             }
         }
         return true
     }
 
-    private fun addPoint(p: InkPoint) {
-        currentPoints += p
-        current?.add(p)
+    private fun addPoints(e: MotionEvent, includeHistory: Boolean) {
+        val b = current ?: return
+        b.resetDirty()
+        val rec = picture.beginRecording(width, height)
+        b.canvas = rec
+        if (includeHistory) {
+            for (h in 0 until e.historySize) {
+                addPoint(b, e.getHistoricalX(h), e.getHistoricalY(h), e.getHistoricalEventTime(h), pressureOf(e, h))
+            }
+        }
+        addPoint(b, e.x, e.y, e.eventTime, pressureOf(e))
+        picture.endRecording()
+        flushPicture(b.dirty)
+    }
+
+    private fun addPoint(b: StrokeBuilder, x: Float, y: Float, t: Long, pr: Float) {
+        currentPoints += InkPoint((x - ox) / currentScale, (y - oy) / currentScale, t, pr)
+        b.add(InkPoint(x, y, t, pr))
+    }
+
+    /** 把刚录下的一小段墨回放到它碰到的活动层小块上。 */
+    private fun flushPicture(dirty: RectF) {
+        if (dirty.isEmpty || width <= 0) return
+        val c0 = max(0, floor(dirty.left / LIVE_T).toInt())
+        val r0 = max(0, floor(dirty.top / LIVE_T).toInt())
+        val c1 = min((width - 1) / LIVE_T, floor(dirty.right / LIVE_T).toInt())
+        val r1 = min((height - 1) / LIVE_T, floor(dirty.bottom / LIVE_T).toInt())
+        for (r in r0..r1) for (c in c0..c1) {
+            val k = r * LIVE_COLS + c
+            val bmp = liveTiles.getOrPut(k) { Bitmap.createBitmap(LIVE_T, LIVE_T, Bitmap.Config.ARGB_8888) }
+            liveCanvas.setBitmap(bmp)
+            liveCanvas.save()
+            liveCanvas.translate(-c * LIVE_T.toFloat(), -r * LIVE_T.toFloat())
+            liveCanvas.drawPicture(picture)
+            liveCanvas.restore()
+        }
+        liveCanvas.setBitmap(null)
+        invalidate()
+    }
+
+    private fun commitStroke(b: StrokeBuilder) {
+        b.resetDirty()
+        val rec = picture.beginRecording(width, height)
+        b.canvas = rec
+        b.finish()
+        picture.endRecording()
+        ink = b.inkLeft
+        current = null
+        predN = 0
+        val sh = sheet
+        if (sh != null && currentPoints.isNotEmpty()) {
+            sh.add(StrokeRecord(currentPoints, b.brush, b.ink, currentInkStart, currentSeed, currentScale, paper == PaperStyle.XUAN), sealTypeface)
+        }
+        clearLive()
+        listener?.onInkChanged(ink)
+        listener?.onStrokeEnd()
+        invalidate()
+    }
+
+    private fun cancelStroke() {
+        current = null
+        predN = 0
+        clearLive()
+    }
+
+    private fun clearLive() {
+        liveTiles.values.forEach { it.recycle() }
+        liveTiles.clear()
+    }
+
+    private fun predict() {
+        predN = 0
+        val pe = predictor?.predict() ?: return
+        val n = min(predX.size, pe.historySize + 1)
+        var k = 0
+        for (h in 0 until pe.historySize) {
+            if (k >= n - 1) break
+            predX[k] = pe.getHistoricalX(h); predY[k] = pe.getHistoricalY(h); k++
+        }
+        predX[k] = pe.x; predY[k] = pe.y; k++
+        // 预测点离笔尖太远时不画，避免甩出一道
+        val b = current
+        if (b != null && hypot(pe.x - b.tipX, pe.y - b.tipY) > 60f * density) { pe.recycle(); return }
+        predN = k
+        pe.recycle()
     }
 
     private var lastInkReport = 0L
-
-    /** 预测墨：画在单独的预览层上，用一支临时笔从最后一点画到预测点，不耗墨、不入记录。 */
-    private fun drawPrediction() {
-        val pl = previewLayer ?: return
-        val pc = previewCanvas ?: return
-        predicted?.recycle()
-        predicted = predictor?.predict()
-        pl.eraseColor(0)
-        val pe = predicted ?: return
-        val last = currentPoints.lastOrNull() ?: return
-        val temp = StrokeBuilder(pc, brush, inkTone, density, ink, currentSeed, false)
-        temp.add(last)
-        temp.add(InkPoint(pe.x, pe.y, pe.eventTime.coerceAtLeast(last.t + 8), last.pressure))
-        // 节流上报墨量，避免每个点都触发界面重组
-        val now = System.currentTimeMillis()
+    private fun reportInk() {
+        val now = SystemClock.uptimeMillis()
         if (now - lastInkReport > 120) {
             lastInkReport = now
             listener?.onInkChanged(ink)
         }
+    }
+
+    // ============================================================ 笔顺演示
+
+    fun playStrokeOrder(data: StrokeData) {
+        if (focus < 0) return
+        demo = data
+        demoDurations = LongArray(data.count) { i ->
+            val m = data.medians[i]
+            var len = 0f
+            for (k in 1 until m.size) len += hypot(m[k].x - m[k - 1].x, m[k].y - m[k - 1].y)
+            (260 + len / 1024f * 1100f).toLong()
+        }
+        demoStart = SystemClock.uptimeMillis()
+        postInvalidateOnAnimation()
+    }
+
+    fun stopDemo() {
+        if (demo == null) return
+        demo = null
+        invalidate()
+    }
+
+    private fun drawDemo(c: Canvas) {
+        val d = demo ?: return
+        val g = geometry ?: return
+        val cr = g.cell(focus.coerceIn(0, g.n - 1))
+        val elapsed = SystemClock.uptimeMillis() - demoStart
+        c.save()
+        c.translate(ox + cr.left * s, oy + cr.top * s)
+        val k = cr.width() * s / 1024f
+        c.scale(k, k)
+        val red = paper.red || g.isDiamond
+        val doneColor = if (red) Color.argb(235, 0x1C, 0x18, 0x15) else Color.argb(235, 0xB8, 0x24, 0x1C)
+        val guide = if (red) Color.argb(60, 255, 235, 210) else Color.argb(40, 120, 40, 30)
+        demoPaint.style = Paint.Style.FILL
+        demoPaint.color = guide
+        for (o in d.outlines) c.drawPath(o, demoPaint)
+        var t = elapsed
+        var finished = true
+        for (i in 0 until d.count) {
+            val dur = demoDurations[i]
+            if (t >= dur + GAP) {
+                demoPaint.style = Paint.Style.FILL
+                demoPaint.color = doneColor
+                c.drawPath(d.outlines[i], demoPaint)
+                t -= dur + GAP
+                continue
+            }
+            finished = false
+            if (t > 0) {
+                val f = (t.toFloat() / dur).coerceIn(0f, 1f)
+                c.save()
+                c.clipPath(d.outlines[i])
+                demoPaint.style = Paint.Style.STROKE
+                demoPaint.strokeWidth = 150f
+                demoPaint.strokeCap = Paint.Cap.ROUND
+                demoPaint.strokeJoin = Paint.Join.ROUND
+                demoPaint.color = doneColor
+                buildPartial(d.medians[i], f)
+                c.drawPath(demoPath, demoPaint)
+                c.restore()
+            }
+            break
+        }
+        c.restore()
+        if (!finished) {
+            postInvalidateOnAnimation()
+        } else if (elapsed > totalDemo() + 1400) {
+            demo = null
+            listener?.onDemoFinished()
+            invalidate()
+        } else {
+            postInvalidateOnAnimation()
+        }
+    }
+
+    private fun totalDemo(): Long = demoDurations.sum() + GAP * demoDurations.size
+
+    private fun buildPartial(m: List<android.graphics.PointF>, f: Float) {
+        demoPath.reset()
+        if (m.isEmpty()) return
+        var total = 0f
+        for (k in 1 until m.size) total += hypot(m[k].x - m[k - 1].x, m[k].y - m[k - 1].y)
+        val target = total * f
+        demoPath.moveTo(m[0].x, m[0].y)
+        var acc = 0f
+        for (k in 1 until m.size) {
+            val seg = hypot(m[k].x - m[k - 1].x, m[k].y - m[k - 1].y)
+            if (acc + seg >= target) {
+                val r = if (seg > 0) (target - acc) / seg else 0f
+                demoPath.lineTo(m[k - 1].x + (m[k].x - m[k - 1].x) * r, m[k - 1].y + (m[k].y - m[k - 1].y) * r)
+                return
+            }
+            demoPath.lineTo(m[k].x, m[k].y)
+            acc += seg
+        }
+    }
+
+    companion object {
+        private const val LIVE_T = 256
+        private const val LIVE_COLS = 64
+        private const val GAP = 140L
     }
 }

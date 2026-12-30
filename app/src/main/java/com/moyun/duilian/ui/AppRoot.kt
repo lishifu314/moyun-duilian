@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Brush
+import androidx.compose.material.icons.outlined.CollectionsBookmark
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.ViewColumn
 import androidx.compose.material3.Icon
@@ -45,6 +46,7 @@ private fun Tab.icon(): ImageVector = when (this) {
     Tab.INSPIRE -> Icons.Outlined.AutoAwesome
     Tab.CREATE -> Icons.Outlined.ViewColumn
     Tab.WRITE -> Icons.Outlined.Brush
+    Tab.WORKS -> Icons.Outlined.CollectionsBookmark
     Tab.SETTINGS -> Icons.Outlined.Settings
 }
 
@@ -58,6 +60,8 @@ fun AppRoot(vm: AppViewModel = viewModel()) {
             vm.message = null
         }
     }
+    if (vm.cameraOpen) CameraScreen(vm) { vm.cameraOpen = false }
+    if (vm.greetingOpen) GreetingDialog(vm) { vm.greetingOpen = false }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 600.dp
         PaperBackground {
@@ -120,7 +124,8 @@ private fun Content(vm: AppViewModel, wide: Boolean) {
         when (t) {
             Tab.INSPIRE -> InspireScreen(vm, wide)
             Tab.CREATE -> CreateScreen(vm, wide)
-            Tab.WRITE -> WriteScreen(wide)
+            Tab.WRITE -> WriteScreen(vm, wide)
+            Tab.WORKS -> WorksScreen(vm, wide)
             Tab.SETTINGS -> SettingsScreen(vm)
         }
     }

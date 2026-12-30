@@ -6,7 +6,6 @@ import android.graphics.Bitmap
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -33,8 +32,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.CameraAlt
+import androidx.compose.material.icons.outlined.CardGiftcard
+import androidx.compose.material.icons.outlined.CollectionsBookmark
+import androidx.compose.material.icons.outlined.Casino
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Print
+import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material3.Button
@@ -49,53 +53,73 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.moyun.duilian.core.Category
 import com.moyun.duilian.core.CheckItem
+import com.moyun.duilian.core.Couplet
+import com.moyun.duilian.core.PingzeChecker
+import com.moyun.duilian.core.PresetCouplets
 import com.moyun.duilian.core.Tone
+import com.moyun.duilian.core.Zodiac
 import com.moyun.duilian.fonts.CalligraphyFont
 import com.moyun.duilian.render.CoupletDesign
 import com.moyun.duilian.render.CoupletPart
 import com.moyun.duilian.render.CoupletRenderer
+import com.moyun.duilian.render.DoorScene
 import com.moyun.duilian.render.InkStyle
 import com.moyun.duilian.render.PaperStyle
+import com.moyun.duilian.render.SceneComposer
+import com.moyun.duilian.render.SceneTemplate
 import com.moyun.duilian.ui.theme.Hue
 import com.moyun.duilian.util.ImageExporter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Calendar
 
 @Composable
 fun CreateScreen(vm: AppViewModel, wide: Boolean) {
     if (wide) {
         Row(Modifier.fillMaxSize().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Box(Modifier.weight(1.1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                CoupletPreview(vm.design, Modifier.fillMaxSize())
+            Column(Modifier.weight(1.1f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
+                SceneBar(vm)
+                Spacer(Modifier.height(8.dp))
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    ScenePreview(vm, Modifier.aspectRatio(SceneComposer.aspect(vm.design.scene), matchHeightConstraintsFirst = true))
+                }
+                SceneFooter(vm)
             }
             Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState())) {
-                PageTitle("创作", "写下你的对联，选字体、选纸张")
+                PageTitle("创作", "选场景、挑对联、配字体，按住门上的对联可以挪位置")
                 Editor(vm)
+                Spacer(Modifier.height(24.dp))
             }
         }
     } else {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-            PageTitle("创作", "写下你的对联，选字体、选纸张")
-            CoupletPreview(vm.design, Modifier.fillMaxWidth().height(380.dp).padding(horizontal = 12.dp))
+            PageTitle("创作", "选场景、挑对联、配字体")
+            Box(Modifier.padding(horizontal = 12.dp)) { SceneBar(vm) }
+            Spacer(Modifier.height(8.dp))
+            ScenePreview(vm, Modifier.padding(horizontal = 12.dp).fillMaxWidth().aspectRatio(SceneComposer.aspect(vm.design.scene)))
+            Box(Modifier.padding(horizontal = 12.dp)) { SceneFooter(vm) }
             Spacer(Modifier.height(8.dp))
             Box(Modifier.padding(horizontal = 16.dp)) { Editor(vm) }
             Spacer(Modifier.height(24.dp))
@@ -103,27 +127,152 @@ fun CreateScreen(vm: AppViewModel, wide: Boolean) {
     }
 }
 
+/** 门型选择：双开大门、户门、窗户、素底。 */
 @Composable
-fun CoupletPreview(design: CoupletDesign, modifier: Modifier) {
-    val ctx = LocalContext.current
-    val renderer = remember(design.font) { CoupletRenderer(CalligraphyFont.typeface(ctx, design.font)) }
-    Box(
-        modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(Brush.verticalGradient(listOf(Color(0xFF6B4A33), Color(0xFF4A3121))))
-            .border(1.dp, Hue.Gold.copy(alpha = 0.6f), RoundedCornerShape(14.dp)),
-    ) {
-        // 门板木纹底，衬托红纸
-        Canvas(Modifier.fillMaxSize()) {
-            val step = 7.dp.toPx()
-            var x = 0f
-            var i = 0
-            while (x < size.width) {
-                drawLine(Color(0x14000000 + (i % 3) * 0x05000000), androidx.compose.ui.geometry.Offset(x, 0f), androidx.compose.ui.geometry.Offset(x + 6f, size.height), strokeWidth = 2f)
-                x += step + (i % 5)
-                i++
+private fun SceneBar(vm: AppViewModel) {
+    val d = vm.design
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        SceneTemplate.entries.forEach { t ->
+            CnChip(t.label, d.scene == t) { vm.updateDesign { it.copy(scene = t, offsets = emptyMap()) } }
+        }
+    }
+}
+
+/** 预览下方：建议尺寸、复位、相机实景、用我写的字。 */
+@Composable
+private fun SceneFooter(vm: AppViewModel) {
+    val d = vm.design
+    Column(Modifier.fillMaxWidth().padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (d.scene != SceneTemplate.PLAIN) {
+            Text(
+                "${d.scene.note}：对联 ${d.scene.stripSize} 厘米，横批 ${d.scene.horizontalSize}，福字 ${d.scene.fuSize}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("按住对联可拖动", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+            if (d.offsets.isNotEmpty()) {
+                TextButton(onClick = { vm.updateDesign { it.copy(offsets = emptyMap()) } }) {
+                    Icon(Icons.Outlined.RestartAlt, null, Modifier.size(18.dp)); HSpace(4.dp); Text("复位")
+                }
             }
-            drawIntoCanvas { c -> renderer.drawAll(c.nativeCanvas, size.width, size.height, design) }
+            TextButton(onClick = { vm.cameraOpen = true }) {
+                Icon(Icons.Outlined.CameraAlt, null, Modifier.size(18.dp)); HSpace(4.dp); Text("贴到实景")
+            }
+        }
+        if (vm.write.anyInk) {
+            ToggleRow("门上用我在挥毫页写的字", d.useHandwriting) { v -> vm.updateDesign { it.copy(useHandwriting = v) } }
+        }
+    }
+}
+
+/** 场景预设：新春、生肖、乔迁、新婚……点一下就换上。 */
+private val PresetScenes = listOf(
+    Category.SPRING to "新春",
+    Category.ZODIAC to "生肖",
+    Category.HOME to "乔迁新居",
+    Category.WEDDING to "新婚",
+    Category.LONGEVITY to "寿诞",
+    Category.BUSINESS to "开业",
+    Category.STUDY to "书房",
+    Category.GRADUATION to "升学",
+    Category.BIRTH to "添丁",
+    Category.INSPIRE to "励志",
+    Category.FAMOUS to "名联",
+)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PresetPicker(vm: AppViewModel) {
+    var cat by rememberSaveable { mutableStateOf(Category.SPRING) }
+    val upcoming = remember {
+        val c = Calendar.getInstance()
+        Zodiac.forUpcomingSpring(c.get(Calendar.YEAR), c.get(Calendar.MONTH) + 1)
+    }
+    var animal by rememberSaveable { mutableStateOf(upcoming) }
+    var page by remember { mutableIntStateOf(0) }
+    val list: List<Couplet> = remember(cat, animal) {
+        if (cat == Category.ZODIAC) animal.couplets else PresetCouplets.byCategory(cat)
+    }
+    val perPage = 4
+    val pages = maxOf(1, (list.size + perPage - 1) / perPage)
+    val shown = list.drop((page % pages) * perPage).take(perPage)
+    val d = vm.design
+
+    PaperCard {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SectionHeader("场景预设") {
+                IconButton(onClick = { list.randomOrNull()?.let { apply(vm, it) } }) { Icon(Icons.Outlined.Casino, "随机一副") }
+            }
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PresetScenes.forEach { (c, label) -> CnChip(label, cat == c) { cat = c; page = 0 } }
+            }
+            if (cat == Category.ZODIAC) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Zodiac.entries.forEach { z ->
+                        ZodiacChip(z, animal == z, z == upcoming) { animal = z; page = 0 }
+                    }
+                }
+            }
+            shown.forEach { c ->
+                PresetRow(c, selected = d.upper == c.upper && d.lower == c.lower) { apply(vm, c) }
+            }
+            if (pages > 1) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("${page % pages + 1} / $pages", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { page++ }) { Text("换一批") }
+                }
+            }
+        }
+    }
+}
+
+private fun apply(vm: AppViewModel, c: Couplet) {
+    vm.updateDesign { it.copy(upper = c.upper, lower = c.lower, horizontal = c.horizontal) }
+}
+
+@Composable
+private fun ZodiacChip(z: Zodiac, selected: Boolean, thisYear: Boolean, onClick: () -> Unit) {
+    val shape = CircleShape
+    Box(
+        Modifier
+            .size(40.dp)
+            .clip(shape)
+            .background(if (selected) Hue.Cinnabar else MaterialTheme.colorScheme.surfaceContainer)
+            .border(if (thisYear) 2.dp else 0.dp, if (thisYear) Hue.Gold else Color.Transparent, shape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(z.animal.toString(), fontFamily = calligraphy(), fontSize = 20.sp, color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface)
+    }
+}
+
+@Composable
+private fun PresetRow(c: Couplet, selected: Boolean, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(10.dp)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(if (selected) Hue.Cinnabar.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceContainerLow)
+            .border(1.dp, if (selected) Hue.Cinnabar.copy(alpha = 0.6f) else Color.Transparent, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(c.upper, fontFamily = calligraphy(), fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(c.lower, fontFamily = calligraphy(), fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (c.horizontal.isNotBlank()) {
+            Text(
+                c.horizontal,
+                fontFamily = calligraphy(),
+                fontSize = 14.sp,
+                color = Color.White,
+                modifier = Modifier.clip(RoundedCornerShape(4.dp)).background(Hue.Cinnabar).padding(horizontal = 8.dp, vertical = 3.dp),
+            )
         }
     }
 }
@@ -140,7 +289,7 @@ private fun Editor(vm: AppViewModel) {
     fun doSave(part: CoupletPart) {
         scope.launch {
             val ok = withContext(Dispatchers.Default) {
-                val bmp = render(ctx, d, part)
+                val bmp = exportImage(ctx, vm, part)
                 ImageExporter.saveToGallery(ctx, bmp, "duilian_" + part.name.lowercase())
             }
             vm.message = if (ok) "已保存${part.label}到相册「墨韵对联」" else "保存失败"
@@ -161,6 +310,8 @@ private fun Editor(vm: AppViewModel) {
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        PresetPicker(vm)
+
         PaperCard {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SectionHeader("联文") {
@@ -189,7 +340,7 @@ private fun Editor(vm: AppViewModel) {
                     PaperStyle.entries.forEach { p ->
                         Swatch(p.label, paperBrush(p), d.paper == p) {
                             vm.updateDesign {
-                                // 宣纸配朱砂或墨，红纸默认配墨
+                                // 宣纸不配泥金，红纸默认配墨
                                 it.copy(paper = p, ink = if (!p.red && it.ink == InkStyle.GOLD) InkStyle.BLACK else it.ink)
                             }
                         }
@@ -213,7 +364,7 @@ private fun Editor(vm: AppViewModel) {
             }
             OutlinedButton(onClick = {
                 scope.launch {
-                    val bmp = withContext(Dispatchers.Default) { render(ctx, d, CoupletPart.ALL) }
+                    val bmp = withContext(Dispatchers.Default) { exportImage(ctx, vm, CoupletPart.ALL) }
                     ImageExporter.share(ctx, bmp)
                 }
             }, modifier = Modifier.weight(1f)) {
@@ -230,11 +381,37 @@ private fun Editor(vm: AppViewModel) {
                 }
             }
         }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedButton(onClick = { vm.greetingOpen = true }, modifier = Modifier.weight(1f)) {
+                Icon(Icons.Outlined.CardGiftcard, null, Modifier.size(18.dp)); HSpace(6.dp); Text("红包·贺卡")
+            }
+            OutlinedButton(onClick = { vm.saveWork(ctx) }, enabled = !vm.busy, modifier = Modifier.weight(1f)) {
+                Icon(Icons.Outlined.CollectionsBookmark, null, Modifier.size(18.dp)); HSpace(6.dp); Text(if (vm.currentWorkId == null) "存入作品集" else "更新作品")
+            }
+        }
     }
 }
 
-private fun render(ctx: Context, d: CoupletDesign, part: CoupletPart): Bitmap =
-    CoupletRenderer(CalligraphyFont.typeface(ctx, d.font)).renderPart(d, part, cell = if (part == CoupletPart.ALL) 220 else 420)
+/**
+ * 导出图片。整幅按门景合成（1800 像素宽）；单条按每格 420 像素出图，约 300dpi 下一格 3.5 厘米，打印够用。
+ * 需在后台线程调用。
+ */
+fun exportImage(ctx: Context, vm: AppViewModel, part: CoupletPart): Bitmap {
+    val d = vm.design
+    val renderer = CoupletRenderer(CalligraphyFont.typeface(ctx, d.font))
+    if (part == CoupletPart.ALL) {
+        val w = 1800
+        val h = (w / SceneComposer.aspect(d.scene)).toInt()
+        val counts = SceneComposer.counts(d, if (d.useHandwriting) vm.write.inkCells(d) else emptyMap())
+        val cell = DoorScene.cellPx(d.scene, w.toFloat(), h.toFloat(), counts)
+        val hw = if (d.useHandwriting) vm.write.handwriting(d, cell) else emptyMap()
+        return SceneComposer.render(renderer, d, hw, w, h).also { hw.values.forEach { it.bitmap.recycle() } }
+    }
+    val cell = 420f
+    val hw = if (d.useHandwriting) vm.write.handwriting(d, cell)[part] else null
+    val n = hw?.cells ?: PingzeChecker.clean(d.textOf(part)).length
+    return renderer.renderPart(d, part, n, cell, hw?.bitmap).also { hw?.bitmap?.recycle() }
+}
 
 /** 平仄标注：每个字下标 ○（平）● （仄）◐（可平可仄），并列出检查结果。 */
 @Composable

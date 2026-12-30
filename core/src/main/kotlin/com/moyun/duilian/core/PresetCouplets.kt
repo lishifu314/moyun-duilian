@@ -30,6 +30,19 @@ object PresetCouplets {
         c("和顺一门有百福", "平安二字值千金", "万象更新", Category.SPRING),
         c("百世岁月当代好", "千古江山今朝新", "万象更新", Category.SPRING),
         c("迎新春江山锦绣", "辞旧岁事泰辉煌", "春意盎然", Category.SPRING),
+        c("春风入喜财入户", "岁月更新福满门", "新春大吉", Category.SPRING),
+        c("红梅含苞傲冬雪", "绿柳吐絮迎新春", "欢度春节", Category.SPRING),
+        c("东风化雨山山翠", "政策归心处处春", "春满人间", Category.SPRING),
+        c("一年四季春常在", "万紫千红永开花", "喜迎新春", Category.SPRING),
+        c("旧岁又添几个喜", "新年更上一层楼", "辞旧迎新", Category.SPRING),
+        c("春满人间百花吐艳", "福临小院四季常安", "欢度春节", Category.SPRING),
+        c("迎春迎喜迎富贵", "接财接福接平安", "吉祥如意", Category.SPRING),
+        c("丹凤呈祥龙献瑞", "红桃贺岁杏迎春", "福满人间", Category.SPRING),
+        c("百年天地回元气", "一统山河际太平", "国泰民安", Category.SPRING),
+        c("冬去山明水秀", "春来鸟语花香", "春意盎然", Category.SPRING),
+        c("春风吹绿柳", "喜鹊闹红梅", "春回大地", Category.SPRING),
+        c("人勤春来早", "家和福满门", "五福临门", Category.SPRING),
+        c("花开富贵", "竹报平安", "春", Category.SPRING),
         // 名联
         c("风声雨声读书声声声入耳", "家事国事天下事事事关心", "", Category.FAMOUS, "明·顾宪成 题东林书院"),
         c("海纳百川有容乃大", "壁立千仞无欲则刚", "", Category.FAMOUS, "清·林则徐"),
@@ -48,21 +61,45 @@ object PresetCouplets {
         c("发奋识遍天下字", "立志读尽人间书", "", Category.INSPIRE, "宋·苏轼"),
         c("事能知足心常惬", "人到无求品自高", "", Category.INSPIRE, "古联"),
         c("静坐常思己过", "闲谈莫论人非", "", Category.INSPIRE, "古训"),
+        c("精诚所至", "金石为开", "", Category.INSPIRE, "古语"),
         // 婚联
         c("花好月圆欣喜日", "桃红柳绿幸福时", "喜结良缘", Category.WEDDING),
         c("一世良缘同地久", "百年佳偶共天长", "永结同心", Category.WEDDING),
+        c("红梅多结子", "绿竹广生孙", "百年好合", Category.WEDDING),
+        c("喜气盈门迎淑女", "春风得意配佳人", "天作之合", Category.WEDDING),
+        c("花烛笑迎比翼鸟", "洞房喜开并头梅", "永结同心", Category.WEDDING),
         // 寿联
         c("福如东海长流水", "寿比南山不老松", "福寿双全", Category.LONGEVITY),
+        c("鹤算千年寿", "松龄万古春", "寿比南山", Category.LONGEVITY),
+        c("松龄长岁月", "鹤语寄春秋", "松鹤延年", Category.LONGEVITY),
+        c("寿诞欣逢盛世", "春风喜到高堂", "福寿康宁", Category.LONGEVITY),
         // 商联
         c("生意兴隆通四海", "财源茂盛达三江", "招财进宝", Category.BUSINESS),
         c("财源滚滚随春到", "喜气洋洋伴福来", "招财进宝", Category.BUSINESS),
+        c("一帆风顺吉星到", "万事如意福临门", "开业大吉", Category.BUSINESS),
+        c("门迎晓日财源广", "户纳春风吉庆多", "财源广进", Category.BUSINESS),
         // 乔迁
         c("乔迁喜遇三春暖", "福地欣开百业兴", "乔迁之喜", Category.HOME),
+        c("莺迁仁里", "燕贺德邻", "乔迁之喜", Category.HOME),
+        c("旭日临门早", "春风及第先", "安居乐业", Category.HOME),
+        c("新居落成千家喜", "吉宅初开百业兴", "吉宅生辉", Category.HOME),
         // 书斋
         c("万卷古今消永日", "一窗昏晓送流年", "", Category.STUDY, "古联"),
+        c("忠厚传家远", "诗书继世长", "书香门第", Category.STUDY, "古联"),
+        c("读书好营商好效好便好", "创业难守业难知难不难", "", Category.STUDY, "古联"),
+        // 升学
+        c("金榜题名光门第", "鹏程万里展宏图", "金榜题名", Category.GRADUATION),
+        c("十年寒窗磨利剑", "一朝折桂展宏图", "前程似锦", Category.GRADUATION),
+        c("学海无涯勤可渡", "书山有路志能攀", "学业有成", Category.GRADUATION),
+        c("金秋送爽传喜讯", "学子登科报佳音", "喜报佳音", Category.GRADUATION),
+        // 添丁
+        c("喜得麟儿家业旺", "欣逢盛世福星高", "喜得贵子", Category.BIRTH),
+        c("天赐麟儿家有庆", "门迎紫气福无疆", "弄璋之喜", Category.BIRTH),
+        c("一枝新秀添春色", "满院欢声庆弄璋", "添丁之喜", Category.BIRTH),
     )
 
-    fun byCategory(cat: Category) = all.filter { it.category == cat }
+    fun byCategory(cat: Category) =
+        if (cat == Category.ZODIAC) Zodiac.entries.flatMap { it.couplets } else all.filter { it.category == cat }
 
     /** 常用横批，按类别。 */
     val horizontals: Map<Category, List<String>> = mapOf(
@@ -74,5 +111,7 @@ object PresetCouplets {
         Category.STUDY to listOf("学无止境", "书香门第", "勤学苦读", "厚德载物"),
         Category.INSPIRE to listOf("自强不息", "厚德载物", "天道酬勤", "宁静致远"),
         Category.FAMOUS to listOf("宁静致远", "厚德载物"),
+        Category.GRADUATION to listOf("金榜题名", "前程似锦", "学业有成", "鹏程万里"),
+        Category.BIRTH to listOf("喜得贵子", "弄璋之喜", "添丁之喜", "麟趾呈祥"),
     )
 }

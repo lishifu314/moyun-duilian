@@ -17,11 +17,17 @@ import com.moyun.duilian.core.OfflineGenerator
 import com.moyun.duilian.core.PingzeChecker
 import com.moyun.duilian.core.ToneStandard
 import com.moyun.duilian.render.CoupletDesign
+import com.moyun.duilian.render.CoupletRenderer
+import com.moyun.duilian.render.SceneComposer
+import com.moyun.duilian.brush.StrokeOrder
+import com.moyun.duilian.fonts.CalligraphyFont
+import com.moyun.duilian.util.WorkInfo
+import com.moyun.duilian.util.WorkStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-enum class Tab(val label: String) { INSPIRE("灵感"), CREATE("创作"), WRITE("挥毫"), SETTINGS("设置") }
+enum class Tab(val label: String) { INSPIRE("灵感"), CREATE("创作"), WRITE("挥毫"), WORKS("作品"), SETTINGS("设置") }
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -56,6 +62,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var generating by mutableStateOf(false)
         private set
     var message by mutableStateOf<String?>(null)
+
+    // 挥毫
+    val write = WriteState()
+
+    // 作品集
+    var works by mutableStateOf<List<WorkInfo>>(emptyList())
+        private set
+    var currentWorkId by mutableStateOf<String?>(null)
+        private set
+    var busy by mutableStateOf(false)
+        private set
+
+    // 相机实景、红包贺卡
+    var cameraOpen by mutableStateOf(false)
+    var greetingOpen by mutableStateOf(false)
 
     init {
         recheck()
@@ -122,5 +143,92 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 generating = false
             }
         }
+    }
+
+    // ------------------------------------------------------------ 笔顺
+
+    fun loadStrokes(ctx: Context) {
+        val d = design
+        val chars = (d.upper + d.lower + d.horizontal + "福").toSet()
+        val app = ctx.applicationContext
+        viewModelScope.launch {
+            val m = withContext(Dispatchers.IO) { StrokeOrder.load(app, chars) }
+            write.strokeData = m
+        }
+    }
+
+    // ------------------------------------------------------------ 作品集
+
+    fun refreshWorks(ctx: Context) {
+        val app = ctx.applicationContext
+        viewModelScope.launch { works = withContext(Dispatchers.IO) { WorkStore.list(app) } }
+    }
+
+    fun saveWork(ctx: Context) {
+        if (busy) return
+        val app = ctx.applicationContext
+        val d = design
+        val id = currentWorkId
+        busy = true
+        viewModelScope.launch {
+            try {
+                val info = withContext(Dispatchers.Default) {
+                    val w = 540
+                    val h = (w / SceneComposer.aspect(d.scene)).toInt()
+                    val renderer = CoupletRenderer(CalligraphyFont.typeface(app, d.font))
+                    val hw = write.handwriting(d, 120f)
+                    val thumb = SceneComposer.render(renderer, d, hw, w, h)
+                    hw.values.forEach { it.bitmap.recycle() }
+                    withContext(Dispatchers.IO) { WorkStore.save(app, id, d, write.sheets, thumb) }
+                }
+                currentWorkId = info.id
+                message = if (id == null) "已存入作品集" else "已更新作品「${info.title}」"
+                works = withContext(Dispatchers.IO) { WorkStore.list(app) }
+            } catch (e: Exception) {
+                message = "保存失败：${e.message ?: e.javaClass.simpleName}"
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    fun openWork(ctx: Context, info: WorkInfo, then: Tab = Tab.CREATE) {
+        if (busy) return
+        val app = ctx.applicationContext
+        busy = true
+        viewModelScope.launch {
+            try {
+                val d = withContext(Dispatchers.Default) {
+                    WorkStore.load(info, write.sheets, CalligraphyFont.typeface(app, CalligraphyFont.SONG))
+                }
+                design = d
+                recheck()
+                currentWorkId = info.id
+                write.focus = 0
+                tab = then
+            } catch (e: Exception) {
+                message = "打不开这件作品：${e.message ?: e.javaClass.simpleName}"
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    fun deleteWork(ctx: Context, info: WorkInfo) {
+        val app = ctx.applicationContext
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { WorkStore.delete(info) }
+            if (currentWorkId == info.id) currentWorkId = null
+            works = withContext(Dispatchers.IO) { WorkStore.list(app) }
+            message = "已删除「${info.title}」"
+        }
+    }
+
+    /** 开一件新作品：清空挥毫的字，排版保留。 */
+    fun newWork() {
+        write.sheets.values.forEach { it.clear(); it.cellsOverride = null }
+        updateDesign { it.copy(useHandwriting = false, offsets = emptyMap()) }
+        currentWorkId = null
+        message = "已开始新作品"
     }
 }

@@ -20,4 +20,7 @@ enum class Category(val label: String) {
     BUSINESS("商联"),
     HOME("乔迁"),
     STUDY("书斋"),
+    GRADUATION("升学"),
+    BIRTH("添丁"),
+    ZODIAC("生肖"),
 }

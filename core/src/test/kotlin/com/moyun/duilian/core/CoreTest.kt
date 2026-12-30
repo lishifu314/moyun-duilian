@@ -25,6 +25,23 @@ class CoreTest {
     }
 
     @Test
+    fun zodiacCoupletsArePaired() {
+        assertEquals(Zodiac.GOAT, Zodiac.ofLunarYear(2027))
+        assertEquals(Zodiac.HORSE, Zodiac.ofLunarYear(2026))
+        assertEquals(Zodiac.RAT, Zodiac.ofLunarYear(2020))
+        assertEquals(Zodiac.GOAT, Zodiac.forUpcomingSpring(2026, 12))
+        assertEquals(Zodiac.HORSE, Zodiac.forUpcomingSpring(2026, 2))
+        for (z in Zodiac.entries) {
+            assertTrue("$z 没有春联", z.couplets.size >= 3)
+            for (cp in z.couplets) {
+                assertTrue("${cp.upper} 没写到生肖", (cp.upper + cp.lower + cp.horizontal).contains(z.animal) || z == Zodiac.GOAT || z == Zodiac.DOG)
+                val errs = PingzeChecker.check(cp.upper, cp.lower).items.filter { it.level == CheckItem.Level.ERROR }
+                assertTrue("${cp.upper} / ${cp.lower}: $errs", errs.isEmpty())
+            }
+        }
+    }
+
+    @Test
     fun swappedIsDetected() {
         val r = PingzeChecker.check("春满乾坤福满门", "天增岁月人增寿")
         assertTrue(r.suggestSwap)

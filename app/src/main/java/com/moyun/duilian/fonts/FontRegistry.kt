@@ -15,6 +15,9 @@ enum class CalligraphyFont(val label: String, val style: String, val asset: Stri
     XINGKAI("龙藏体", "行楷", "fonts/long-cang.ttf", "Long Cang"),
     CAO("刘建毛草", "草书", "fonts/liu-jian-mao-cao.ttf", "Liu Jian Mao Cao"),
     SONG("站酷小薇", "宋韵", "fonts/zcool-xiaowei.ttf", "ZCOOL XiaoWei"),
+    WENKAI("霞鹜文楷", "文楷", "fonts/lxgw-wenkai-bold.ttf", "LXGW WenKai"),
+    SERIF("思源宋体", "粗宋", "fonts/noto-serif-sc-black.ttf", "Noto Serif SC"),
+    HUANGYOU("庆科黄油体", "美术", "fonts/zcool-qingke-huangyou.ttf", "ZCOOL QingKe HuangYou"),
     ;
 
     companion object {

@@ -82,7 +82,7 @@ fun SettingsScreen(vm: AppViewModel) {
                             }
                         }
                         Text(
-                            "以上字体均以 SIL Open Font License 1.1 授权，可免费商用与分发。预设名联均为古人作品或民间流传的公有领域联句。",
+                            "以上字体均以 SIL Open Font License 1.1 授权，可免费商用与分发。笔顺数据来自 hanzi-writer-data（Arphic Public License，许可证见 assets/strokes）。预设名联均为古人作品或民间流传的公有领域联句。",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }

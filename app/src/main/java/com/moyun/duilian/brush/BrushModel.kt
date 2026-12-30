@@ -1,11 +1,11 @@
 package com.moyun.duilian.brush
 
-/** 毛笔种类：决定最大笔锋宽度、软硬（宽度随速度变化的幅度）与含墨量。 */
+/** 毛笔种类：决定最大笔锋宽度、软硬（宽度随速度变化的幅度）与含墨量。sizeDp 以 150 为一格计。 */
 enum class BrushType(val label: String, val sizeDp: Float, val softness: Float, val capacity: Float, val bristles: Int) {
     XIAO_KAI("小楷·狼毫", 9f, 0.45f, 0.75f, 9),
     ZHONG_KAI("中楷·兼毫", 18f, 0.6f, 1.0f, 13),
-    DA_KAI("大楷·羊毫", 32f, 0.8f, 1.35f, 17),
-    DOU_BI("斗笔", 56f, 0.9f, 1.8f, 23),
+    DA_KAI("大楷·羊毫", 30f, 0.8f, 1.35f, 17),
+    DOU_BI("斗笔", 48f, 0.9f, 1.8f, 23),
 }
 
 /** 墨色：浓淡与颜色。 */
@@ -16,22 +16,40 @@ enum class InkTone(val label: String, val color: Int, val alpha: Float) {
     GOLD("泥金", 0xFFD9AF55.toInt(), 0.95f),
 }
 
-enum class WritePaper(val label: String) { XUAN("宣纸"), RED("红纸"), SAJIN("洒金红纸") }
-
 enum class GridStyle(val label: String) { NONE("无格"), TIAN("田字格"), MI("米字格"), JIU("九宫格") }
+
+/** 笔画大小以「一格 = 150 单位」换算，这样不论字格多大，同一支笔写出的比例都一样。 */
+const val CELL_REF = 150f
 
 /** 一个采样点：位置、时间、压力（手指为 -1，表示用速度估算粗细）。 */
 data class InkPoint(val x: Float, val y: Float, val t: Long, val pressure: Float)
 
-/** 一笔的完整记录，用于撤销后重绘，保证结果一致。 */
+/**
+ * 一笔的完整记录。points 以「格」为单位（一格 = 1），scale 是书写时每格的像素数。
+ * 重绘时先把点乘回 scale，再整体缩放到目标大小，所以笔触在任何尺寸下都和写的时候一模一样。
+ */
 data class StrokeRecord(
     val points: List<InkPoint>,
     val brush: BrushType,
     val ink: InkTone,
     val inkAtStart: Float,
     val seed: Int,
-    val density: Float,
-)
+    val scale: Float,
+    val bleed: Boolean,
+) {
+    /** 外接框（格），含笔锋余量 */
+    val bounds: FloatArray by lazy {
+        var x0 = Float.MAX_VALUE; var y0 = Float.MAX_VALUE; var x1 = -Float.MAX_VALUE; var y1 = -Float.MAX_VALUE
+        for (p in points) {
+            if (p.x < x0) x0 = p.x; if (p.x > x1) x1 = p.x
+            if (p.y < y0) y0 = p.y; if (p.y > y1) y1 = p.y
+        }
+        val pad = brush.sizeDp / CELL_REF * 2.2f + 0.04f
+        floatArrayOf(x0 - pad, y0 - pad, x1 + pad, y1 + pad)
+    }
+}
 
-/** 印章（落款章）。 */
-data class SealRecord(val x: Float, val y: Float, val text: String, val sizePx: Float, val seed: Int)
+/** 印章（落款章），位置与大小以格为单位。 */
+data class SealRecord(val x: Float, val y: Float, val text: String, val size: Float, val seed: Int) {
+    val bounds: FloatArray get() = floatArrayOf(x - size, y - size, x + size, y + size)
+}

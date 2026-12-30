@@ -1,0 +1,72 @@
+package com.moyun.duilian.brush
+
+import android.content.Context
+import android.graphics.Path
+import android.graphics.PointF
+import androidx.core.graphics.PathParser
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.util.concurrent.ConcurrentHashMap
+import java.util.zip.GZIPInputStream
+
+/**
+ * 一个字的笔顺：每笔的轮廓（用于描红与裁剪）和中线（用于演示运笔方向）。
+ * 坐标为 1024×1024，已翻转为 y 向下（原始数据 y 向上，基线 900）。
+ */
+class StrokeData(val char: Char, val outlines: List<Path>, val medians: List<List<PointF>>) {
+    val count get() = outlines.size
+}
+
+/** 笔顺数据来自 hanzi-writer-data（Arphic Public License），共收 3774 个常用字。 */
+object StrokeOrder {
+    private const val ASSET = "strokes/strokes.txt.gz"
+    private val cache = ConcurrentHashMap<Char, StrokeData>()
+    private val missing = ConcurrentHashMap.newKeySet<Char>()
+
+    /** 读取一组字的笔顺。需在后台线程调用：一次扫描文件，命中的字放进缓存。 */
+    fun load(context: Context, chars: Collection<Char>): Map<Char, StrokeData> {
+        val want = chars.filter { it !in cache && it !in missing }.toMutableSet()
+        if (want.isNotEmpty()) {
+            runCatching {
+                context.assets.open(ASSET).use { raw ->
+                    BufferedReader(InputStreamReader(GZIPInputStream(raw, 1 shl 16), Charsets.UTF_8), 1 shl 16).use { br ->
+                        while (want.isNotEmpty()) {
+                            val line = br.readLine() ?: break
+                            if (line.isEmpty()) continue
+                            val ch = line[0]
+                            if (ch !in want) continue
+                            parse(line)?.let { cache[ch] = it }
+                            want.remove(ch)
+                        }
+                    }
+                }
+            }
+            missing.addAll(want)
+        }
+        return chars.mapNotNull { c -> cache[c]?.let { c to it } }.toMap()
+    }
+
+    fun cached(c: Char): StrokeData? = cache[c]
+
+    private fun parse(line: String): StrokeData? {
+        val parts = line.split('\t')
+        if (parts.size < 3) return null
+        val outlines = parts[1].split('|').map { d ->
+            val p = PathParser.createPathFromPathData(d)
+            // 数据坐标 y 向上，以 900 为顶：y' = 900 - y
+            val m = android.graphics.Matrix()
+            m.setScale(1f, -1f)
+            m.postTranslate(0f, 900f)
+            p.transform(m)
+            p
+        }
+        val medians = parts[2].split(';').map { seg ->
+            seg.trim().split(' ').mapNotNull { xy ->
+                val k = xy.indexOf(',')
+                if (k <= 0) null else PointF(xy.substring(0, k).toFloat(), 900f - xy.substring(k + 1).toFloat())
+            }
+        }
+        if (outlines.size != medians.size) return null
+        return StrokeData(line[0], outlines, medians)
+    }
+}
