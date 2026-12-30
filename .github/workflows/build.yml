@@ -17,7 +17,9 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - uses: android-actions/setup-android@v3
+      # GitHub 托管的 ubuntu 机器自带 Android SDK（ANDROID_HOME 已设置）
+      - name: 检查 Android SDK
+        run: echo "sdk.dir=$ANDROID_HOME" > local.properties && ls "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools"
 
       - uses: gradle/actions/setup-gradle@v4
 
