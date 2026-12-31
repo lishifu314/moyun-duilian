@@ -142,6 +142,32 @@ class BrushRenderTest {
         Shots.save("brush-chars", bmp, 1300)
     }
 
+    /** 墨快干时的飞白应是一丝丝连续的长线，而不是边上一串断断续续的小黑点。 */
+    @Test
+    fun dryBrushMakesLongStreaks() {
+        for (brush in listOf(BrushType.ZHONG_KAI, BrushType.DA_KAI)) {
+            val bmp = Bitmap.createBitmap(1000, 400, Bitmap.Config.ARGB_8888)
+            val c = Canvas(bmp)
+            c.drawColor(Color.WHITE)
+            val cell = 260f
+            write(StrokeBuilder(c, brush, InkTone.THICK, cell / CELL_REF, 0.12f, 7, true), line(150f, 200f, 850f, 200f), 1.0f, 40)
+            var runs = 0; var short = 0; var total = 0
+            for (y in 100 until 300) {
+                var len = 0
+                for (x in 220 until 800) {
+                    val dark = Color.red(bmp.getPixel(x, y)) < 110
+                    if (dark) len++
+                    if ((!dark || x == 799) && len > 0) {
+                        runs++; total += len; if (len < 6) short++; len = 0
+                    }
+                }
+            }
+            val avg = if (runs == 0) 0f else total / runs.toFloat()
+            println("飞白检查 $brush：深色段 $runs 段，平均长 ${"%.1f".format(avg)}px，短于 6px 的 $short 段")
+            assertTrue("飞白断成了碎点：短段 $short / $runs", runs == 0 || short <= runs * 0.3f)
+        }
+    }
+
     @Test
     fun strokeOrderLoadsAndReportsMissing() {
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()

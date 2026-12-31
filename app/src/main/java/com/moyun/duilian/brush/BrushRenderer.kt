@@ -371,8 +371,9 @@ class StrokeBuilder(
 
         // 飞白：笔毫逐根画成连续的丝，是否沾墨由沿笔画方向连续的噪声决定
         if (dry < 0.9f) {
-            paint.color = withAlpha(ink.color, baseAlpha * (1f - dry) * 0.55f)
-            canvas.drawCircle(x, y, r * (1f - dry * 0.5f), paint)
+            // 底下一层淡墨，宽度收得少一点，丝和底色之间不留一圈硬边
+            paint.color = withAlpha(ink.color, baseAlpha * (1f - dry) * 0.5f)
+            canvas.drawCircle(x, y, r * (1f - dry * 0.3f), paint)
         }
         streaks(x, y, w, nx, ny, along, dry, baseAlpha)
     }
@@ -388,29 +389,40 @@ class StrokeBuilder(
      */
     private fun streaks(x: Float, y: Float, w: Float, nx: Float, ny: Float, along: Float, dry: Float, baseAlpha: Float) {
         val r = w / 2f
-        val phase = along / max(4f, r * 0.9f)
         val wetMode = dry < 0.05f
+        // 飞白的丝要长：沿笔画方向的噪声变化得慢，一根毫一旦沾墨/断墨，会持续一段，不会一闪一闪变成虚线点
+        val phase = if (wetMode) along / max(4f, r * 0.9f) else along / max(14f, w * 1.6f)
         val hair = max(0.5f, w / brush.bristles)
         val (lightC, lightA) = coreColor()
         for (i in 0 until brush.bristles) {
             val noise = smoothNoise(i, phase)
             val off = bristleOffset[i].coerceIn(-0.5f, 0.5f) * 0.86f
+            val edge = (abs(off) / 0.43f).coerceIn(0f, 1f)
             val bx = x + nx * off * w
             val by = y + ny * off * w
-            val on = if (wetMode) noise > 0.62f else noise >= dry * 0.92f
+            val on = if (wetMode) {
+                noise > 0.62f
+            } else {
+                // 墨少时边上的毫先干；有回差，免得在阈值附近反复断续
+                val th = dry * (0.8f + 0.3f * edge)
+                if (bOn[i]) noise >= th - 0.1f else noise >= th + 0.1f
+            }
             if (on && bOn[i] && hypot(bx - bPrevX[i], by - bPrevY[i]) < r * 1.6f) {
                 if (wetMode) {
                     line.color = withAlpha(lightC, lightA * 0.55f)
                     line.strokeWidth = hair * 0.45f
                 } else {
-                    line.color = withAlpha(ink.color, min(1f, baseAlpha * 1.05f))
-                    line.strokeWidth = hair * (0.6f + noise * 0.6f) * 1.4f
+                    // 每根毫粗细固定（不随噪声跳），边上的毫墨淡一些，丝不会一节粗一节细像串珠
+                    line.color = withAlpha(ink.color, baseAlpha * (0.92f - 0.3f * edge))
+                    line.strokeWidth = hair * (1.05f + 0.35f * bristleWidth[i])
                 }
                 canvas.drawLine(bPrevX[i], bPrevY[i], bx, by, line)
             }
             bPrevX[i] = bx; bPrevY[i] = by; bOn[i] = on
         }
     }
+
+    private val bristleWidth = FloatArray(brush.bristles) { i -> (kotlin.math.sin(i * 12.9898f + 3.1f) * 0.5f + 0.5f) }
 
     private fun coreColor(): kotlin.Pair<Int, Float> = when (ink) {
         InkTone.THICK -> 0xFF2C2824.toInt() to 0.16f
