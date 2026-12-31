@@ -38,6 +38,24 @@ jobs:
           name: moyun-duilian-debug
           path: app/build/outputs/apk/debug/*.apk
 
+      # Robolectric 运行时要下载一个约 200MB 的安卓系统包；缓存起来，并在首次下载时遇到限流自动重试
+      - uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-android-all-14-10818077-i7
+
+      - name: 准备 Robolectric 系统包
+        run: |
+          V=14-robolectric-10818077-i7
+          D=~/.m2/repository/org/robolectric/android-all-instrumented/$V
+          F=$D/android-all-instrumented-$V.jar
+          if [ ! -s "$F" ]; then
+            mkdir -p "$D"
+            curl -fL --retry 8 --retry-delay 30 --retry-all-errors -o "$F" \
+              "https://repo1.maven.org/maven2/org/robolectric/android-all-instrumented/$V/android-all-instrumented-$V.jar"
+          fi
+          ls -la "$D"
+
       - name: 界面与笔触测试（Robolectric：灵感页渲染、笔顺库、离屏笔触出图）
         run: ./gradlew :app:testDebugUnitTest --stacktrace
 
