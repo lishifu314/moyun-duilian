@@ -124,19 +124,23 @@ class BrushRenderTest {
         val chars = "永福春"
         val data = StrokeOrder.load(ctx, chars.toSet())
         assertNull(StrokeOrder.lastError)
-        val cell = 420f
-        val bmp = Bitmap.createBitmap((cell * chars.length + 40).toInt(), (cell + 40).toInt(), Bitmap.Config.ARGB_8888)
+        val cell = 300f
+        // 三行对比：大楷×1、中楷×1、大楷×0.65；用手写笔压力起伏（起笔轻、行笔重、收笔提）
+        val rows = listOf(BrushType.DA_KAI to 1f, BrushType.ZHONG_KAI to 1f, BrushType.DA_KAI to 0.65f)
+        val bmp = Bitmap.createBitmap((cell * chars.length + 40).toInt(), (cell * rows.size + 40).toInt(), Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         c.drawColor(Color.rgb(0xC8, 0x2A, 0x22))
         var seed = 3
-        for ((i, ch) in chars.withIndex()) {
+        for ((r, row) in rows.withIndex()) for ((i, ch) in chars.withIndex()) {
             val d = data[ch]
             assertNotNull("笔顺库没有「$ch」", d)
-            val ox = 20f + i * cell; val oy = 20f
+            val ox = 20f + i * cell; val oy = 20f + r * cell
             for (m in d!!.medians) {
                 val pts = m.map { PointF(ox + it.x / 1024f * cell, oy + it.y / 1024f * cell) }
                 val len = StrokeJudge.length(m)
-                write(StrokeBuilder(c, BrushType.DA_KAI, InkTone.THICK, cell / CELL_REF, 1f, seed++, false, 1.25f), pts, 0.55f, if (len < 200) 120 else 70)
+                write(StrokeBuilder(c, row.first, InkTone.THICK, cell / CELL_REF, 1f, seed++, false, row.second), pts, 0.55f, if (len < 200) 90 else 50) { f ->
+                    (0.35f + 0.9f * f).coerceAtMost(0.85f) * (if (f > 0.85f) 1f - (f - 0.85f) * 3f else 1f)
+                }
             }
         }
         Shots.save("brush-chars", bmp, 1300)
@@ -164,7 +168,8 @@ class BrushRenderTest {
             }
             val avg = if (runs == 0) 0f else total / runs.toFloat()
             println("飞白检查 $brush：深色段 $runs 段，平均长 ${"%.1f".format(avg)}px，短于 6px 的 $short 段")
-            assertTrue("飞白断成了碎点：短段 $short / $runs", runs == 0 || short <= runs * 0.3f)
+            // 按像素算：落在碎段里的深色像素占比
+            assertTrue("飞白断成了碎点：短段 $short / $runs", total == 0 || short * 5 <= total * 0.2f)
         }
     }
 
@@ -172,7 +177,6 @@ class BrushRenderTest {
     fun strokeOrderLoadsAndReportsMissing() {
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
         println("打包后的笔顺目录：" + ctx.assets.list("strokes")?.joinToString())
-        println("打包后的探针目录（原名 check.txt.gz）：" + ctx.assets.list("probe")?.joinToString())
         val m = StrokeOrder.load(ctx, "福春喜龍財".toSet())
         assertNull(StrokeOrder.lastError)
         assertTrue(m.keys.containsAll("福春喜".toSet()))

@@ -46,9 +46,16 @@ class ScreensTest {
     /** 页面的主滚动列表（第一个可滚动节点；里面横向滚动的分类条排在它后面）。 */
     private fun grid() = rule.onAllNodes(hasScrollAction()).onFirst()
 
+    /** 直接把整个窗口画到位图上（Robolectric 里 captureToImage 等不到系统绘制信号会超时）。 */
     private fun shot(name: String) {
         rule.waitForIdle()
-        Shots.save(name, rule.onRoot().captureToImage().asAndroidBitmap())
+        val bmp = rule.runOnUiThread {
+            val v = rule.activity.window.decorView
+            val b = android.graphics.Bitmap.createBitmap(v.width, v.height, android.graphics.Bitmap.Config.ARGB_8888)
+            v.draw(android.graphics.Canvas(b))
+            b
+        }
+        Shots.save(name, bmp)
     }
 
     @Test
