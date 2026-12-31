@@ -15,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.printToString
 import androidx.lifecycle.ViewModelProvider
 import com.moyun.duilian.brush.PracticeView
 import com.moyun.duilian.core.PresetCouplets
@@ -61,6 +62,7 @@ class ScreensTest {
     @Test
     fun inspirePhone() {
         shot("inspire-phone-top")
+        println("灵感页语义树：\n" + rule.onRoot(useUnmergedTree = true).printToString(maxDepth = 12).lines().take(80).joinToString("\n"))
         rule.onNodeWithText("今日一联").assertExists()
         rule.onNodeWithText("不会写毛笔字？跟我学写").assertExists()
         grid().performScrollToNode(hasText("智能撰联"))
