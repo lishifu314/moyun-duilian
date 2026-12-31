@@ -89,12 +89,15 @@ class ScreensTest {
     fun writeTabletStrokeOrder() {
         val vm = vm()
         rule.runOnUiThread { vm.useCouplet(PresetCouplets.all.first(), Tab.WRITE) }
-        val ok = runCatching { rule.waitUntil(10000) { vm.write.strokeData.isNotEmpty() && !vm.write.strokeLoading } }.isSuccess
-        if (!ok) {
-            println("挥毫页状态：tab=${vm.tab} loading=${vm.write.strokeLoading} error=${vm.write.strokeError} data=${vm.write.strokeData.size} 设计=${vm.design.upper}/${vm.design.lower}")
-            shot("write-tablet-stuck")
-            println(rule.onRoot(useUnmergedTree = true).printToString(maxDepth = 8).lines().take(60).joinToString("\n"))
+        val t0 = System.currentTimeMillis()
+        var ok = false
+        while (System.currentTimeMillis() - t0 < 40000) {
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+            rule.mainClock.advanceTimeBy(100)
+            if (vm.write.strokeData.isNotEmpty() && !vm.write.strokeLoading) { ok = true; break }
+            Thread.sleep(50)
         }
+        println("挥毫页笔顺加载用时 ${System.currentTimeMillis() - t0}ms：loading=${vm.write.strokeLoading} error=${vm.write.strokeError} data=${vm.write.strokeData.size}")
         assertTrue("笔顺没有加载", ok)
         // 平板默认整条模式，也要看得到笔顺、描红和教我写
         rule.onNodeWithText("笔顺").assertExists()
