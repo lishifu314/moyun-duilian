@@ -150,7 +150,9 @@ fun WriteScreen(vm: AppViewModel, wide: Boolean) {
     var topPx by remember { mutableIntStateOf(0) }
     var demoPlaying by remember { mutableStateOf(false) }
 
-    if (w.wholeView == null) w.wholeView = wide
+    // 横屏手机高度不够：默认逐字写，工具条并成一行，把高度留给纸
+    val short = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 480
+    if (w.wholeView == null) w.wholeView = wide && !short
     val whole = w.wholeView == true
     val geometry = w.geometry(d)
     val text = w.text(d)
@@ -317,6 +319,7 @@ fun WriteScreen(vm: AppViewModel, wide: Boolean) {
                 onDemo = onDemo,
                 onTrace = onTrace,
                 onLearn = onLearn,
+                compact = short,
                 modifier = Modifier.align(Alignment.BottomCenter).widthIn(max = 760.dp).fillMaxWidth()
                     .onSizeChanged { panelPx = it.height },
             )
@@ -612,6 +615,7 @@ private fun InkPanel(
     onDemo: () -> Unit,
     onTrace: () -> Unit,
     onLearn: () -> Unit,
+    compact: Boolean,
     modifier: Modifier,
 ) {
     val w = vm.write
@@ -624,6 +628,13 @@ private fun InkPanel(
         border = BorderStroke(1.dp, Hue.Gold.copy(alpha = 0.4f)),
     ) {
         Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            val quick: @Composable () -> Unit = {
+                QuickTool(if (demoPlaying) Icons.Outlined.Stop else Icons.Outlined.PlayArrow, if (demoPlaying) "停止示范" else "运笔示范", demoPlaying, onDemo)
+                QuickTool(Icons.Outlined.Gesture, "描红", w.traceMode == TraceMode.STROKES, onTrace)
+                QuickTool(Icons.Outlined.School, "教我写", false, onLearn)
+                QuickTool(null, "钤印", false, onSeal)
+                QuickTool(Icons.Outlined.CollectionsBookmark, "存作品", false, onSaveWork)
+            }
             // 收起时只留这一行
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
@@ -638,19 +649,19 @@ private fun InkPanel(
                     InkMeter(ink, Modifier.fillMaxWidth().height(7.dp))
                 }
                 Spacer(Modifier.width(8.dp))
+                if (compact) {
+                    Spacer(Modifier.width(8.dp))
+                    quick()
+                }
                 Inkstone(ink, dipTick, w.inkTone, onDip, Modifier.size(width = 66.dp, height = 52.dp))
                 IconButton(onClick = onUndo) { Icon(Icons.AutoMirrored.Outlined.Undo, "撤销") }
                 IconButton(onClick = { w.panelOpen = !open }) {
                     Icon(if (open) Icons.Outlined.ExpandMore else Icons.Outlined.ExpandLess, if (open) "收起墨宝" else "展开墨宝")
                 }
             }
-            // 常用的几件事，一直在拇指够得着的地方
-            Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                QuickTool(if (demoPlaying) Icons.Outlined.Stop else Icons.Outlined.PlayArrow, if (demoPlaying) "停止示范" else "运笔示范", demoPlaying, onDemo)
-                QuickTool(Icons.Outlined.Gesture, "描红", w.traceMode == TraceMode.STROKES, onTrace)
-                QuickTool(Icons.Outlined.School, "教我写", false, onLearn)
-                QuickTool(null, "钤印", false, onSeal)
-                QuickTool(Icons.Outlined.CollectionsBookmark, "存作品", false, onSaveWork)
+            // 常用的几件事，一直在拇指够得着的地方（横屏手机上并进上面那一行）
+            if (!compact) Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                quick()
             }
             AnimatedVisibility(open, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
                 Column(
