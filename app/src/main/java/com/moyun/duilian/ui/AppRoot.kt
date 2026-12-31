@@ -115,6 +115,7 @@ fun AppRoot(vm: AppViewModel = viewModel()) {
                 }
             }
         }
+        if (vm.learnOpen) LearnScreen(vm) { vm.learnOpen = false }
     }
 }
 

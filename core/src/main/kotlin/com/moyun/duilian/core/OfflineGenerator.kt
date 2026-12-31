@@ -56,12 +56,30 @@ object OfflineGenerator {
             b = p("有路", "无涯", "养性", "怡情", "载道", "传家"),
             c = p("勤为径", "苦作舟", "心常乐", "志自高", "人增智", "德益馨"),
         ),
+        Category.INSPIRE to Bank(
+            a = p("鹏程", "骏业", "青云", "大道", "长风", "巨浪", "宏图", "远志", "雄心", "壮志", "书山", "学海"),
+            b = p("万里", "千秋", "直上", "长驱", "破浪", "凌云", "奋翼", "扬帆", "有路", "无涯"),
+            c = p("凌云志", "逐梦心", "冲天起", "踏浪行", "千秋业", "万古功", "争朝夕", "惜寸阴", "前程远", "后劲足"),
+        ),
+        Category.GRADUATION to Bank(
+            a = p("鹏程", "骥足", "蟾宫", "雁塔", "青云", "金榜", "书香", "桃李", "寒窗", "学府"),
+            b = p("万里", "千山", "折桂", "题名", "得意", "生辉", "报喜", "传捷", "苦读", "高登"),
+            c = p("前程远", "后福多", "鹏程展", "骏业兴", "登高第", "展鸿才", "千家贺", "满门荣", "人皆喜", "梦已圆"),
+        ),
+        Category.BIRTH to Bank(
+            a = p("麟儿", "玉树", "弄璋", "添丁", "新苗", "喜气", "祥光", "春风"),
+            b = p("降世", "临门", "报喜", "呈祥", "吐秀", "生辉", "入户", "盈庭"),
+            c = p("家声振", "福气多", "千家喜", "百福临", "门庭旺", "岁月新", "人增寿", "福满门"),
+        ),
         Category.HOME to Bank(
             a = p("新居", "吉第", "乔迁", "喜庆", "华堂", "锦户", "新宅", "华第"),
             b = p("报喜", "添祥", "映日", "生辉", "入户", "盈门"),
             c = p("人丁旺", "百业兴", "千家乐", "万户兴", "家家喜", "处处春"),
         ),
     )
+
+    /** 有自己词库的主题；其余主题（名联、生肖）借用春联词库。 */
+    val themes: List<Category> get() = banks.keys.toList()
 
     /** 所有拼合后格律无误的七言联（按主题）。 */
     fun combinations(category: Category, standard: ToneStandard = ToneStandard.MODERN): List<Couplet> {
@@ -93,7 +111,7 @@ object OfflineGenerator {
             pool.filter { it.upper.firstOrNull() == heads[0] && it.lower.firstOrNull() == heads[1] }
         } else pool
 
-        val ranked = filtered.sortedByDescending { cp ->
+        val ranked = filtered.distinctBy { it.id }.sortedByDescending { cp ->
             if (keys.isEmpty()) 0 else (cp.upper + cp.lower + cp.horizontal).count { it in keys }
         }
         val hs = PresetCouplets.horizontals[req.category] ?: PresetCouplets.horizontals.getValue(Category.SPRING)

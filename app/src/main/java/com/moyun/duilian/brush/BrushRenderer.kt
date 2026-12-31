@@ -38,12 +38,17 @@ class StrokeBuilder(
     startInk: Float,
     seed: Int,
     private val bleed: Boolean,
+    /** 笔锋粗细倍数（用户可调，1 = 这支笔的标准粗细）。 */
+    sizeScale: Float = 1f,
+    /** 墨色浓淡倍数（用户可调，1 = 这种墨的标准浓度）。 */
+    inkStrength: Float = 1f,
 ) {
     var inkLeft: Float = startInk
         private set
 
     private val rnd = Random(seed)
-    private val maxW = brush.sizeDp * density
+    private val maxW = brush.sizeDp * density * sizeScale.coerceIn(0.3f, 3f)
+    private val inkAlpha = (ink.alpha * inkStrength).coerceIn(0.12f, 1f)
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val bristleNoise = FloatArray(brush.bristles * 64) { rnd.nextFloat() }
     private val bristleOffset = FloatArray(brush.bristles) { i ->
@@ -97,7 +102,7 @@ class StrokeBuilder(
      */
     fun previewTo(target: Canvas, xs: FloatArray, ys: FloatArray, n: Int) {
         if (count == 0 || n == 0) return
-        paint.color = withAlpha(ink.color, ink.alpha * (0.55f + 0.45f * min(1f, inkLeft * 2.2f)))
+        paint.color = withAlpha(ink.color, inkAlpha * (0.55f + 0.45f * min(1f, inkLeft * 2.2f)))
         var px = prevRawX
         var py = prevRawY
         val r = max(0.5f, prevW / 2f)
@@ -303,7 +308,7 @@ class StrokeBuilder(
         markDirty(tx, ty, rt)
         val wet = inkLeft
         val dry = ((0.42f - wet) / 0.42f).coerceIn(0f, 1f)
-        val baseAlpha = ink.alpha * (0.55f + 0.45f * min(1f, wet * 2.2f))
+        val baseAlpha = inkAlpha * (0.55f + 0.45f * min(1f, wet * 2.2f))
         val d = hypot(tx - hx, ty - hy)
         if (d > rb * 0.25f) {
             hullPath(hx, hy, rb * 0.92f, tx, ty, rt)
@@ -343,65 +348,80 @@ class StrokeBuilder(
         markDirty(x, y, r)
         val wet = inkLeft
         val dry = ((0.42f - wet) / 0.42f).coerceIn(0f, 1f)
-        val baseAlpha = ink.alpha * (0.55f + 0.45f * min(1f, wet * 2.2f))
+        val baseAlpha = inkAlpha * (0.55f + 0.45f * min(1f, wet * 2.2f))
         val nx = -sin(lastAngle)
         val ny = cos(lastAngle)
 
         // 洇墨：宣纸 + 墨足 + 慢，边缘一圈不规则的淡晕
         if (bleed && wet > 0.55f && speed < 0.35f && ink != InkTone.GOLD) {
-            paint.color = withAlpha(ink.color, 0.045f * baseAlpha)
-            canvas.drawCircle(x, y, r * 1.2f, paint)
-            val k = (along / max(2f, r * 0.5f)).toInt()
-            val a = bristleNoise[(k * 7).mod(bristleNoise.size)] * 6.283f
-            paint.color = withAlpha(ink.color, 0.06f * baseAlpha)
-            canvas.drawCircle(x + cos(a) * r * 1.05f, y + sin(a) * r * 1.05f, r * 0.32f, paint)
+            // 晕的宽窄沿笔画连续起伏，不会一团一团
+            val halo = 1.08f + 0.16f * smoothNoise(brush.bristles - 1, along / max(4f, r * 1.4f))
+            paint.color = withAlpha(ink.color, 0.035f * baseAlpha)
+            canvas.drawCircle(x, y, r * halo, paint)
         }
 
         if (dry < 0.05f) {
-            // 笔肚：略小于笔宽，外缘交给笔毫画，于是边上有一丝丝毫纹
+            // 笔肚：整圆，边缘平滑；毫纹画成笔画以内、沿笔画连续的细浅线，不再在边上点点
             paint.color = withAlpha(ink.color, baseAlpha)
-            canvas.drawCircle(x, y, r * 0.9f, paint)
-            val br = max(0.5f, r * 2f / brush.bristles * 0.75f)
-            paint.color = withAlpha(ink.color, baseAlpha * 0.92f)
-            val phase = along / max(4f, r * 0.7f)
-            for (i in 0 until brush.bristles) {
-                val off = bristleOffset[i]
-                if (off > -0.3f && off < 0.3f) continue
-                // 外侧的毫偶尔不着纸，留下极细的缝
-                if (smoothNoise(i, phase) < 0.12f) continue
-                val o = off * w * 1.02f
-                canvas.drawCircle(x + nx * o, y + ny * o, br, paint)
-            }
-            // 墨在笔画中间略薄、边缘积得厚：中线一层稍浅的墨色
+            canvas.drawCircle(x, y, r, paint)
             core(x, y, r)
+            streaks(x, y, w, nx, ny, along, 0f, baseAlpha)
             return
         }
 
-        // 飞白：笔毫逐根绘制，每根是否沾墨由沿笔画方向连续的噪声决定，形成丝状留白
+        // 飞白：笔毫逐根画成连续的丝，是否沾墨由沿笔画方向连续的噪声决定
         if (dry < 0.9f) {
             paint.color = withAlpha(ink.color, baseAlpha * (1f - dry) * 0.55f)
             canvas.drawCircle(x, y, r * (1f - dry * 0.5f), paint)
         }
-        val br = max(0.6f, r * 2f / brush.bristles * 0.9f)
-        paint.color = withAlpha(ink.color, min(1f, baseAlpha * 1.05f))
+        streaks(x, y, w, nx, ny, along, dry, baseAlpha)
+    }
+
+    private val bPrevX = FloatArray(brush.bristles)
+    private val bPrevY = FloatArray(brush.bristles)
+    private val bOn = BooleanArray(brush.bristles)
+    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+
+    /**
+     * 每根笔毫从上一印连到这一印，画成一条线：
+     * 墨足时是笔画以内几道略浅的毫纹；墨少时是一丝丝的飞白。线都落在笔画轮廓以内。
+     */
+    private fun streaks(x: Float, y: Float, w: Float, nx: Float, ny: Float, along: Float, dry: Float, baseAlpha: Float) {
+        val r = w / 2f
         val phase = along / max(4f, r * 0.9f)
+        val wetMode = dry < 0.05f
+        val hair = max(0.5f, w / brush.bristles)
+        val (lightC, lightA) = coreColor()
         for (i in 0 until brush.bristles) {
             val noise = smoothNoise(i, phase)
-            if (noise < dry * 0.92f) continue
-            val o = bristleOffset[i] * w
-            // 干笔时毫尖蹭纸，粗细不一
-            canvas.drawCircle(x + nx * o, y + ny * o, br * (0.6f + noise * 0.6f), paint)
+            val off = bristleOffset[i].coerceIn(-0.5f, 0.5f) * 0.86f
+            val bx = x + nx * off * w
+            val by = y + ny * off * w
+            val on = if (wetMode) noise > 0.62f else noise >= dry * 0.92f
+            if (on && bOn[i] && hypot(bx - bPrevX[i], by - bPrevY[i]) < r * 1.6f) {
+                if (wetMode) {
+                    line.color = withAlpha(lightC, lightA * 0.55f)
+                    line.strokeWidth = hair * 0.45f
+                } else {
+                    line.color = withAlpha(ink.color, min(1f, baseAlpha * 1.05f))
+                    line.strokeWidth = hair * (0.6f + noise * 0.6f) * 1.4f
+                }
+                canvas.drawLine(bPrevX[i], bPrevY[i], bx, by, line)
+            }
+            bPrevX[i] = bx; bPrevY[i] = by; bOn[i] = on
         }
+    }
+
+    private fun coreColor(): kotlin.Pair<Int, Float> = when (ink) {
+        InkTone.THICK -> 0xFF2C2824.toInt() to 0.16f
+        InkTone.LIGHT -> 0xFF6B6760.toInt() to 0.22f
+        InkTone.CINNABAR -> 0xFFD8432C.toInt() to 0.22f
+        InkTone.GOLD -> 0xFFF7E6A8.toInt() to 0.34f
     }
 
     /** 笔画中线稍浅的一层，墨色有了厚薄；泥金在中线是亮光，像金粉的反光。 */
     private fun core(x: Float, y: Float, r: Float) {
-        val (c, a) = when (ink) {
-            InkTone.THICK -> 0xFF2C2824.toInt() to 0.16f
-            InkTone.LIGHT -> 0xFF6B6760.toInt() to 0.22f
-            InkTone.CINNABAR -> 0xFFD8432C.toInt() to 0.22f
-            InkTone.GOLD -> 0xFFF7E6A8.toInt() to 0.34f
-        }
+        val (c, a) = coreColor()
         paint.color = withAlpha(c, a)
         canvas.drawCircle(x, y, r * 0.5f, paint)
     }

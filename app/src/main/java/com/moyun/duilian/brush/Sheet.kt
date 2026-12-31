@@ -222,7 +222,8 @@ class Sheet(val target: WriteTarget) {
         out.writeInt(records.size)
         for (r in records) when (r) {
             is StrokeRecord -> {
-                out.writeByte(1)
+                out.writeByte(3)
+                out.writeFloat(r.size); out.writeFloat(r.strength)
                 out.writeByte(r.brush.ordinal); out.writeByte(r.ink.ordinal)
                 out.writeFloat(r.inkAtStart); out.writeInt(r.seed); out.writeFloat(r.scale); out.writeBoolean(r.bleed)
                 out.writeInt(r.points.size)
@@ -243,15 +244,18 @@ class Sheet(val target: WriteTarget) {
         cellsOverride = input.readInt().takeIf { it > 0 }
         val n = input.readInt()
         repeat(n) {
-            when (input.readByte().toInt()) {
-                1 -> {
+            when (val kind = input.readByte().toInt()) {
+                1, 3 -> {
+                    // 3：带笔锋粗细与墨色浓淡的新格式；1：旧格式，按标准粗细
+                    val size = if (kind == 3) input.readFloat() else 1f
+                    val strength = if (kind == 3) input.readFloat() else 1f
                     val brush = BrushType.entries[input.readByte().toInt()]
                     val ink = InkTone.entries[input.readByte().toInt()]
                     val inkStart = input.readFloat(); val seed = input.readInt(); val scale = input.readFloat(); val bleed = input.readBoolean()
                     val m = input.readInt()
                     val pts = ArrayList<InkPoint>(m)
                     repeat(m) { pts += InkPoint(input.readFloat(), input.readFloat(), input.readInt().toLong(), input.readFloat()) }
-                    val r = StrokeRecord(pts, brush, ink, inkStart, seed, scale, bleed)
+                    val r = StrokeRecord(pts, brush, ink, inkStart, seed, scale, bleed, size, strength)
                     records += r
                     drawToTiles(r, tf)
                 }
@@ -273,7 +277,7 @@ object Replay {
             is StrokeRecord -> {
                 c.save()
                 c.scale(s / r.scale, s / r.scale)
-                val b = StrokeBuilder(c, r.brush, r.ink, r.scale / CELL_REF, r.inkAtStart, r.seed, r.bleed)
+                val b = StrokeBuilder(c, r.brush, r.ink, r.scale / CELL_REF, r.inkAtStart, r.seed, r.bleed, r.size, r.strength)
                 for (p in r.points) b.add(InkPoint(p.x * r.scale, p.y * r.scale, p.t, p.pressure))
                 b.finish()
                 c.restore()

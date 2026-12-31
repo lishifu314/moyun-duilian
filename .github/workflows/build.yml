@@ -38,6 +38,9 @@ jobs:
           name: moyun-duilian-debug
           path: app/build/outputs/apk/debug/*.apk
 
+      - name: 界面与笔触测试（Robolectric：灵感页渲染、笔顺库、离屏笔触出图）
+        run: ./gradlew :app:testDebugUnitTest --stacktrace
+
       - name: 发布到 Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2

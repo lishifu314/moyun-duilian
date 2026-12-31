@@ -36,6 +36,9 @@ data class StrokeRecord(
     val seed: Int,
     val scale: Float,
     val bleed: Boolean,
+    /** 书写时的笔锋粗细倍数与墨色浓淡倍数，重放时按原样还原。 */
+    val size: Float = 1f,
+    val strength: Float = 1f,
 ) {
     /** 外接框（格），含笔锋余量 */
     val bounds: FloatArray by lazy {
@@ -44,7 +47,7 @@ data class StrokeRecord(
             if (p.x < x0) x0 = p.x; if (p.x > x1) x1 = p.x
             if (p.y < y0) y0 = p.y; if (p.y > y1) y1 = p.y
         }
-        val pad = brush.sizeDp / CELL_REF * 2.2f + 0.04f
+        val pad = brush.sizeDp * size / CELL_REF * 2.2f + 0.04f
         floatArrayOf(x0 - pad, y0 - pad, x1 + pad, y1 + pad)
     }
 }

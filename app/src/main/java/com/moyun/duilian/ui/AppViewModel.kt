@@ -81,6 +81,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var cameraOpen by mutableStateOf(false)
     var greetingOpen by mutableStateOf(false)
 
+    // 跟我学写：learnChar 为从挥毫页带过来的字（定位到「写自己的对联」那一课）
+    var learnOpen by mutableStateOf(false)
+    var learnChar by mutableStateOf<Char?>(null)
+
+    fun openLearn(c: Char? = null) {
+        learnChar = c
+        learnOpen = true
+    }
+
     init {
         recheck()
     }
@@ -109,9 +118,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return null
     }
 
-    fun useCouplet(c: Couplet) {
+    fun useCouplet(c: Couplet, then: Tab = Tab.CREATE) {
         updateDesign { it.copy(upper = c.upper, lower = c.lower, horizontal = c.horizontal) }
-        tab = Tab.CREATE
+        tab = then
     }
 
     fun swapLines() = updateDesign { it.copy(upper = it.lower, lower = it.upper) }
@@ -173,8 +182,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val chars = (d.upper + d.lower + d.horizontal + "福").toSet()
         val app = ctx.applicationContext
         viewModelScope.launch {
+            write.strokeLoading = true
             val m = withContext(Dispatchers.IO) { StrokeOrder.load(app, chars) }
             write.strokeData = m
+            write.strokeError = StrokeOrder.lastError
+            write.strokeLoading = false
         }
     }
 

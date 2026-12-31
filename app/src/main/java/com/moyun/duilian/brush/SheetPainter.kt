@@ -95,20 +95,22 @@ object SheetPainter {
 
     /** 临摹范字：浅色，放在每格中央。 */
     fun drawTrace(c: Canvas, g: SheetGeometry, ox: Float, oy: Float, s: Float, text: String, tf: Typeface, style: PaperStyle) {
-        if (text.isEmpty()) return
+        for (i in 0 until minOf(g.n, text.length)) drawTraceCell(c, g, ox, oy, s, i, text[i], tf, style)
+    }
+
+    /** 一格的范字。 */
+    fun drawTraceCell(c: Canvas, g: SheetGeometry, ox: Float, oy: Float, s: Float, i: Int, ch: Char, tf: Typeface, style: PaperStyle) {
         val red = style.red || g.isDiamond
         p.style = Paint.Style.FILL
         p.typeface = tf
         p.textAlign = Paint.Align.CENTER
         p.color = if (red) Color.argb(64, 255, 232, 200) else Color.argb(50, 40, 30, 20)
-        for (i in 0 until minOf(g.n, text.length)) {
-            val cr = g.cell(i)
-            p.textSize = cr.width() * s * 0.86f
-            val fm = p.fontMetrics
-            val cx = ox + cr.centerX() * s
-            val cy = oy + cr.centerY() * s
-            c.drawText(text[i].toString(), cx, cy - (fm.ascent + fm.descent) / 2f, p)
-        }
+        val cr = g.cell(i)
+        p.textSize = cr.width() * s * 0.86f
+        val fm = p.fontMetrics
+        val cx = ox + cr.centerX() * s
+        val cy = oy + cr.centerY() * s
+        c.drawText(ch.toString(), cx, cy - (fm.ascent + fm.descent) / 2f, p)
     }
 
     /** 毛毡书桌：纸以外的区域。 */

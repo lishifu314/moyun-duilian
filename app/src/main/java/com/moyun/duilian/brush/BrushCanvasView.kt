@@ -54,6 +54,9 @@ class BrushCanvasView(context: Context) : View(context) {
 
     var brush: BrushType = BrushType.DA_KAI
     var inkTone: InkTone = InkTone.THICK
+    /** 笔锋粗细、墨色浓淡（用户在墨宝面板里拖滑杆调）。 */
+    var brushSize: Float = 1f
+    var inkStrength: Float = 1f
     var sealMode = false
     var sealText = "墨韵"
 
@@ -321,8 +324,9 @@ class BrushCanvasView(context: Context) : View(context) {
             val data = traceStrokes[traceText[i]]
             val cr = g.cell(i)
             if (data == null) {
-                SheetPainter.drawTrace(c, g, ox, oy, s, traceText, traceTypeface, paper)
-                return
+                // 笔顺库里没有的字（如繁体、生僻字）只在这一格用范字代替
+                SheetPainter.drawTraceCell(c, g, ox, oy, s, i, traceText[i], traceTypeface, paper)
+                continue
             }
             c.save()
             c.translate(ox + cr.left * s, oy + cr.top * s)
@@ -410,7 +414,7 @@ class BrushCanvasView(context: Context) : View(context) {
                 currentInkStart = ink
                 currentScale = s
                 currentPoints = ArrayList(256)
-                current = StrokeBuilder(liveCanvas, brush, inkTone, s / CELL_REF, ink, currentSeed, paper == PaperStyle.XUAN)
+                current = StrokeBuilder(liveCanvas, brush, inkTone, s / CELL_REF, ink, currentSeed, paper == PaperStyle.XUAN, brushSize, inkStrength)
                 addPoints(event, includeHistory = false)
                 removeCallbacks(holdTick)
                 postDelayed(holdTick, 16)
@@ -511,7 +515,7 @@ class BrushCanvasView(context: Context) : View(context) {
         predN = 0
         val sh = sheet
         if (sh != null && currentPoints.isNotEmpty()) {
-            sh.add(StrokeRecord(currentPoints, b.brush, b.ink, currentInkStart, currentSeed, currentScale, paper == PaperStyle.XUAN), sealTypeface)
+            sh.add(StrokeRecord(currentPoints, b.brush, b.ink, currentInkStart, currentSeed, currentScale, paper == PaperStyle.XUAN, brushSize, inkStrength), sealTypeface)
         }
         clearLive()
         listener?.onInkChanged(ink)
@@ -559,8 +563,22 @@ class BrushCanvasView(context: Context) : View(context) {
 
     // ============================================================ 笔顺演示
 
+    private var demoQueue: List<kotlin.Pair<Int, StrokeData>> = emptyList()
+    private var demoCell = 0
+
+    /** 按顺序演示若干格的笔顺：整条模式下一字接一字写完。 */
+    fun playStrokeOrder(items: List<kotlin.Pair<Int, StrokeData>>) {
+        if (items.isEmpty()) return
+        demoQueue = items.drop(1)
+        startDemo(items[0].first, items[0].second)
+    }
+
     fun playStrokeOrder(data: StrokeData) {
-        if (focus < 0) return
+        playStrokeOrder(listOf(kotlin.Pair(if (focus >= 0) focus else 0, data)))
+    }
+
+    private fun startDemo(cell: Int, data: StrokeData) {
+        demoCell = cell
         demo = data
         demoDurations = LongArray(data.count) { i ->
             val m = data.medians[i]
@@ -573,6 +591,7 @@ class BrushCanvasView(context: Context) : View(context) {
     }
 
     fun stopDemo() {
+        demoQueue = emptyList()
         if (demo == null) return
         demo = null
         invalidate()
@@ -581,7 +600,7 @@ class BrushCanvasView(context: Context) : View(context) {
     private fun drawDemo(c: Canvas) {
         val d = demo ?: return
         val g = geometry ?: return
-        val cr = g.cell(focus.coerceIn(0, g.n - 1))
+        val cr = g.cell(demoCell.coerceIn(0, g.n - 1))
         val elapsed = SystemClock.uptimeMillis() - demoStart
         c.save()
         c.translate(ox + cr.left * s, oy + cr.top * s)
@@ -623,6 +642,10 @@ class BrushCanvasView(context: Context) : View(context) {
         c.restore()
         if (!finished) {
             postInvalidateOnAnimation()
+        } else if (demoQueue.isNotEmpty() && elapsed > totalDemo() + 500) {
+            val next = demoQueue.first()
+            demoQueue = demoQueue.drop(1)
+            startDemo(next.first, next.second)
         } else if (elapsed > totalDemo() + 1400) {
             demo = null
             listener?.onDemoFinished()

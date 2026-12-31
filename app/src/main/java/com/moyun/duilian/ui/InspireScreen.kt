@@ -1,5 +1,13 @@
 package com.moyun.duilian.ui
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.School
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.remember
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -13,7 +21,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.Icons
@@ -42,7 +49,7 @@ import com.moyun.duilian.core.Category
 import com.moyun.duilian.core.PresetCouplets
 import com.moyun.duilian.ui.theme.Hue
 
-private val genCategories = listOf(Category.SPRING, Category.WEDDING, Category.LONGEVITY, Category.BUSINESS, Category.HOME, Category.STUDY)
+private val genCategories = Category.entries.filter { it != Category.FAMOUS }
 
 @Composable
 fun InspireScreen(vm: AppViewModel, wide: Boolean) {
@@ -58,6 +65,33 @@ fun InspireScreen(vm: AppViewModel, wide: Boolean) {
         modifier = Modifier.fillMaxSize(),
     ) {
         item(span = { full }) { PageTitle("墨韵对联", "择一副好联，挥毫迎新岁", Modifier.padding(horizontal = 0.dp)) }
+
+        // 今日一联：按日期从全部名联里取一副，打开就有东西可写
+        item(span = { full }) {
+            val today = remember { java.time.LocalDate.now().toEpochDay() }
+            val pick = remember(today) { PresetCouplets.all.let { it[Math.floorMod(today * 37 + 11, it.size.toLong()).toInt()] } }
+            PaperCard(Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SectionHeader("今日一联")
+                    CoupletPreview(pick)
+                    UseRow(pick, vm)
+                }
+            }
+        }
+
+        item(span = { full }) {
+            PaperCard(Modifier.fillMaxWidth().clickable { vm.openLearn() }) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.School, null, tint = Hue.Cinnabar, modifier = Modifier.size(30.dp))
+                    HSpace(12.dp)
+                    Column(Modifier.weight(1f)) {
+                        Text("不会写毛笔字？跟我学写", fontFamily = calligraphy(), fontSize = 20.sp)
+                        Text("从横竖撇捺学起，红笔带着一笔一笔写，每写完一笔都告诉你哪里写偏了。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Icon(Icons.Outlined.ChevronRight, null)
+                }
+            }
+        }
 
         item(span = { full }) {
             PaperCard {
@@ -103,8 +137,20 @@ fun InspireScreen(vm: AppViewModel, wide: Boolean) {
         }
 
         if (vm.results.isNotEmpty()) {
-            item(span = { full }) { SectionHeader("撰得 ${vm.results.size} 副 · 点选即用") }
-            items(vm.results, key = { "r" + it.id }) { c -> CoupletCard(c, onClick = { vm.useCouplet(c) }) }
+            item(span = { full }) {
+                SectionHeader("撰得 ${vm.results.size} 副") {
+                    TextButton(onClick = vm::generateOffline, enabled = !vm.generating) { Text("换一批") }
+                }
+            }
+            itemsIndexed(vm.results, key = { i, c -> "r$i" + c.id }) { _, c -> ActionCard(c, vm) }
+        } else {
+            item(span = { full }) {
+                Text(
+                    "选好主题，点「离线撰联」马上撰出 6 副；也可以直接在下面的名联里挑。",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+            }
         }
 
         item(span = { full }) {
@@ -118,7 +164,43 @@ fun InspireScreen(vm: AppViewModel, wide: Boolean) {
                 }
             }
         }
-        items(presets, key = { "p" + it.id }) { c -> CoupletCard(c, onClick = { vm.useCouplet(c) }) }
+        if (presets.isEmpty()) {
+            item(span = { full }) { Text("这一类暂时没有收录名联", style = MaterialTheme.typography.bodyMedium) }
+        } else {
+            item(span = { full }) {
+                Text("共 ${presets.size} 副，点联文去创作页排版，点「挥毫」直接去写。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            itemsIndexed(presets, key = { i, c -> "p$i" + c.id }) { _, c -> ActionCard(c, vm) }
+        }
+    }
+}
+
+/** 一副联 + 去创作 / 去挥毫两个按钮。 */
+@Composable
+private fun ActionCard(c: com.moyun.duilian.core.Couplet, vm: AppViewModel) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        CoupletCard(c, onClick = { vm.useCouplet(c) })
+        UseRow(c, vm)
+    }
+}
+
+@Composable
+private fun UseRow(c: com.moyun.duilian.core.Couplet, vm: AppViewModel) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
+        TextButton(onClick = { vm.useCouplet(c, Tab.CREATE) }) { Text("排版") }
+        TextButton(onClick = { vm.useCouplet(c, Tab.WRITE) }) { Text("挥毫") }
+    }
+}
+
+/** 今日一联的大字预览。 */
+@Composable
+private fun CoupletPreview(c: com.moyun.duilian.core.Couplet) {
+    val font = calligraphy()
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        if (c.horizontal.isNotBlank()) Text(c.horizontal, fontFamily = font, fontSize = 22.sp, color = Hue.Cinnabar)
+        Text(c.upper, fontFamily = font, fontSize = 24.sp, textAlign = TextAlign.Center)
+        Text(c.lower, fontFamily = font, fontSize = 24.sp, textAlign = TextAlign.Center)
+        if (c.source.isNotBlank()) Text(c.source, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

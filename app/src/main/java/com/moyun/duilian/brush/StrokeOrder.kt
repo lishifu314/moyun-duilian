@@ -23,11 +23,15 @@ object StrokeOrder {
     private val cache = ConcurrentHashMap<Char, StrokeData>()
     private val missing = ConcurrentHashMap.newKeySet<Char>()
 
+    /** 最近一次读取失败的原因（读文件出错时才有），界面据此提示并可重试。 */
+    @Volatile var lastError: String? = null
+        private set
+
     /** 读取一组字的笔顺。需在后台线程调用：一次扫描文件，命中的字放进缓存。 */
     fun load(context: Context, chars: Collection<Char>): Map<Char, StrokeData> {
-        val want = chars.filter { !cache.containsKey(it) && it !in missing }.toMutableSet()
+        val want = chars.filter { !cache.containsKey(it) && it !in missing && !it.isWhitespace() }.toMutableSet()
         if (want.isNotEmpty()) {
-            runCatching {
+            try {
                 context.assets.open(ASSET).use { raw ->
                     BufferedReader(InputStreamReader(GZIPInputStream(raw, 1 shl 16), Charsets.UTF_8), 1 shl 16).use { br ->
                         while (want.isNotEmpty()) {
@@ -35,16 +39,26 @@ object StrokeOrder {
                             if (line.isEmpty()) continue
                             val ch = line[0]
                             if (ch !in want) continue
-                            parse(line)?.let { cache[ch] = it }
+                            // 单个字解析失败只跳过这个字，不影响后面的字
+                            val data = runCatching { parse(line) }.getOrNull()
+                            if (data != null) cache[ch] = data else missing += ch
                             want.remove(ch)
                         }
                     }
                 }
+                // 整个文件读完仍没找到的，才算笔顺库里没有
+                missing.addAll(want)
+                lastError = null
+            } catch (e: Exception) {
+                // 读文件出错：不记为「没有」，下次还会重试
+                lastError = e.javaClass.simpleName + (e.message?.let { "：$it" } ?: "")
             }
-            missing.addAll(want)
         }
         return chars.mapNotNull { c -> cache[c]?.let { c to it } }.toMap()
     }
+
+    /** 读过文件、确认笔顺库里没有这个字。 */
+    fun isMissing(c: Char): Boolean = c in missing
 
     fun cached(c: Char): StrokeData? = cache[c]
 

@@ -30,12 +30,16 @@ class WriteState {
     var wholeView by mutableStateOf<Boolean?>(null)
     var brush by mutableStateOf(BrushType.DA_KAI)
     var inkTone by mutableStateOf(InkTone.THICK)
+    var brushSize by mutableStateOf(1f)
+    var inkStrength by mutableStateOf(1f)
     var paper by mutableStateOf(PaperStyle.SAJIN)
     var grid by mutableStateOf(GridStyle.MI)
     var traceMode by mutableStateOf(TraceMode.FONT)
     var panelOpen by mutableStateOf(false)
     var sealText by mutableStateOf("墨韵")
     var strokeData by mutableStateOf<Map<Char, StrokeData>>(emptyMap())
+    var strokeLoading by mutableStateOf(false)
+    var strokeError by mutableStateOf<String?>(null)
 
     fun sheet(t: WriteTarget = target): Sheet = sheets.getValue(t)
 

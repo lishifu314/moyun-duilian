@@ -51,6 +51,8 @@ import androidx.compose.material.icons.outlined.DoorFront
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.Gesture
+import androidx.compose.material.icons.outlined.School
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
@@ -60,6 +62,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Slider
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -174,6 +178,8 @@ fun WriteScreen(vm: AppViewModel, wide: Boolean) {
                 update = { v ->
                     v.brush = w.brush
                     v.inkTone = w.inkTone
+                    v.brushSize = w.brushSize
+                    v.inkStrength = w.inkStrength
                     v.sealText = w.sealText
                     v.sealMode = sealArmed
                     v.bind(w.sheet(), geometry, w.paper, w.grid, w.traceMode, text, traceTf, w.strokeData, focusIdx)
@@ -182,30 +188,58 @@ fun WriteScreen(vm: AppViewModel, wide: Boolean) {
                 modifier = Modifier.fillMaxSize(),
             )
 
-            // 顶部：当前在写哪张、第几字；整条 / 逐字切换
-            Row(
+            // 顶部：当前在写哪张、第几字；整条 / 逐字切换；下一行是笔顺演示与描红
+            Column(
                 Modifier.fillMaxWidth().padding(10.dp).onSizeChanged { topPx = it.height + with(density) { 10.dp.roundToPx() } },
-                verticalAlignment = Alignment.CenterVertically,
             ) {
-                val cur = if (w.target == WriteTarget.FU) "" else text.getOrNull(w.focus)?.let { "「$it」" } ?: ""
-                Pill(
-                    if (whole) "${w.target.label} · ${n}字" else if (w.target == WriteTarget.FU) "福字斗方" else "${w.target.label} · 第${w.focus + 1}/${n}字$cur",
-                )
-                Spacer(Modifier.weight(1f))
-                if (!whole && w.target != WriteTarget.FU) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    val cur = if (w.target == WriteTarget.FU) "" else text.getOrNull(w.focus)?.let { "「$it」" } ?: ""
+                    Pill(
+                        if (whole) "${w.target.label} · ${n}字" else if (w.target == WriteTarget.FU) "福字斗方" else "${w.target.label} · 第${w.focus + 1}/${n}字$cur",
+                    )
+                    Spacer(Modifier.weight(1f))
+                    if (w.target != WriteTarget.FU) Segmented(listOf("整条", "逐字"), if (whole) 0 else 1) { w.wholeView = it == 0 }
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                    // 不会写毛笔字：一笔一笔教
+                    RoundTool(Icons.Outlined.School, "教我写") {
+                        vm.openLearn(if (w.target == WriteTarget.FU) '福' else text.getOrNull(if (whole) 0 else w.focus))
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    // 笔顺：逐字时演示这一个字，整条时一字接一字演示
                     RoundTool(Icons.Outlined.PlayArrow, if (demoPlaying) "演示中" else "笔顺") {
-                        val ch = text.getOrNull(w.focus)
-                        val data = ch?.let { w.strokeData[it] }
-                        if (data == null) {
-                            hint = if (ch == null) "这一格没有对应的字" else "「$ch」暂无笔顺数据"
-                        } else {
-                            demoPlaying = true
-                            view?.playStrokeOrder(data)
+                        val cells = if (whole) text.indices.toList() else listOfNotNull(w.focus.takeIf { it in text.indices })
+                        val items = cells.mapNotNull { i -> w.strokeData[text[i]]?.let { i to it } }
+                        val lacking = cells.map { text[it] }.filter { w.strokeData[it] == null }.distinct()
+                        when {
+                            cells.isEmpty() -> hint = "这一格没有对应的字"
+                            w.strokeLoading && items.isEmpty() -> hint = "笔顺数据还在读取，稍等一下再点"
+                            w.strokeError != null && items.isEmpty() -> {
+                                hint = "笔顺数据读取失败（${w.strokeError}），已重新读取，请再点一次"
+                                vm.loadStrokes(ctx)
+                            }
+                            items.isEmpty() -> hint = "「${lacking.joinToString("")}」不在笔顺库里（库里收了 3774 个常用简体字，繁体和生僻字暂时没有）"
+                            else -> {
+                                if (lacking.isNotEmpty()) hint = "「${lacking.joinToString("")}」不在笔顺库里，演示时跳过"
+                                demoPlaying = true
+                                view?.playStrokeOrder(items)
+                            }
                         }
                     }
                     Spacer(Modifier.width(8.dp))
+                    RoundTool(Icons.Outlined.Gesture, if (w.traceMode == TraceMode.STROKES) "描红中" else "描红") {
+                        w.traceMode = if (w.traceMode == TraceMode.STROKES) TraceMode.FONT else TraceMode.STROKES
+                        if (w.traceMode == TraceMode.STROKES) {
+                            val lacking = text.filter { w.strokeData[it] == null }.toSet()
+                            hint = when {
+                                w.strokeLoading -> "笔顺数据还在读取，读好后描红会自动显示"
+                                lacking.isNotEmpty() -> "「${lacking.joinToString("")}」不在笔顺库里，这几格用范字代替"
+                                else -> "浅红是字形，数字是每一笔的起笔处和先后顺序"
+                            }
+                        }
+                    }
                 }
-                if (w.target != WriteTarget.FU) Segmented(listOf("整条", "逐字"), if (whole) 0 else 1) { w.wholeView = it == 0 }
             }
 
             if (!whole && n > 1) {
@@ -555,12 +589,14 @@ private fun InkPanel(
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         BrushType.entries.forEach { b -> BrushChip(b, w.brush == b) { w.brush = b } }
                     }
+                    TuneSlider("笔锋粗细", w.brushSize, 0.4f..2.2f, { "×" + "%.1f".format(it) }) { w.brushSize = it }
                     PanelLabel("墨")
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         InkTone.entries.forEach { t ->
                             Swatch(t.label, Brush.radialGradient(listOf(Color(t.color).copy(alpha = t.alpha), Color(t.color))), w.inkTone == t) { onInkTone(t) }
                         }
                     }
+                    TuneSlider("墨色浓淡", w.inkStrength, 0.35f..1.1f, { if (it < 0.7f) "偏淡" else if (it > 1.02f) "最浓" else "适中" }) { w.inkStrength = it }
                     if (w.target != WriteTarget.FU) {
                         PanelLabel("字数")
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -654,6 +690,23 @@ private fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> U
                     .clickable { onSelect(i) }.padding(horizontal = 12.dp, vertical = 5.dp),
             )
         }
+    }
+}
+
+/** 墨宝面板里的连续调节：左边名字，中间滑杆，右边当前值；双击名字恢复标准。 */
+@Composable
+private fun TuneSlider(label: String, value: Float, range: ClosedFloatingPointRange<Float>, show: (Float) -> String, onChange: (Float) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            label, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.width(64.dp).clickable { onChange(1f) },
+        )
+        Slider(
+            value = value, onValueChange = onChange, valueRange = range,
+            modifier = Modifier.weight(1f),
+            colors = SliderDefaults.colors(thumbColor = Hue.Cinnabar, activeTrackColor = Hue.Cinnabar),
+        )
+        Text(show(value), fontSize = 13.sp, modifier = Modifier.width(44.dp), textAlign = androidx.compose.ui.text.style.TextAlign.End)
     }
 }
 
