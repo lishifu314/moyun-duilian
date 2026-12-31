@@ -412,6 +412,8 @@ class BrushCanvasView(context: Context) : View(context) {
                 currentPoints = ArrayList(256)
                 current = StrokeBuilder(liveCanvas, brush, inkTone, s / CELL_REF, ink, currentSeed, paper == PaperStyle.XUAN)
                 addPoints(event, includeHistory = false)
+                removeCallbacks(holdTick)
+                postDelayed(holdTick, 16)
             }
             MotionEvent.ACTION_MOVE -> {
                 val b = current ?: return true
@@ -452,6 +454,29 @@ class BrushCanvasView(context: Context) : View(context) {
     private fun addPoint(b: StrokeBuilder, x: Float, y: Float, t: Long, pr: Float) {
         currentPoints += InkPoint((x - ox) / currentScale, (y - oy) / currentScale, t, pr)
         b.add(InkPoint(x, y, t, pr))
+        holdX = x; holdY = y; holdPr = pr; holdT = SystemClock.uptimeMillis()
+    }
+
+    // 按住不动时系统不一定发移动事件；每帧补一个原地的点（也记进笔画），笔才会慢慢压开、墨慢慢洇出
+    private var holdX = 0f
+    private var holdY = 0f
+    private var holdPr = -1f
+    private var holdT = 0L
+    private val holdTick = object : Runnable {
+        override fun run() {
+            val b = current ?: return
+            val now = SystemClock.uptimeMillis()
+            if (now - holdT >= 24) {
+                b.resetDirty()
+                val rec = picture.beginRecording(width, height)
+                b.canvas = rec
+                addPoint(b, holdX, holdY, now, holdPr)
+                picture.endRecording()
+                flushPicture(b.dirty)
+                ink = b.inkLeft
+            }
+            postDelayed(this, 16)
+        }
     }
 
     /** 把刚录下的一小段墨回放到它碰到的活动层小块上。 */
@@ -475,6 +500,7 @@ class BrushCanvasView(context: Context) : View(context) {
     }
 
     private fun commitStroke(b: StrokeBuilder) {
+        removeCallbacks(holdTick)
         b.resetDirty()
         val rec = picture.beginRecording(width, height)
         b.canvas = rec
@@ -494,6 +520,7 @@ class BrushCanvasView(context: Context) : View(context) {
     }
 
     private fun cancelStroke() {
+        removeCallbacks(holdTick)
         current = null
         predN = 0
         clearLive()

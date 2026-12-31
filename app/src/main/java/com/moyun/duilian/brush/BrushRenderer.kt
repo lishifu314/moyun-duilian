@@ -3,10 +3,15 @@ package com.moyun.duilian.brush
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
+import kotlin.math.abs
+import kotlin.math.acos
 import kotlin.math.atan2
+import kotlin.math.ceil
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
@@ -17,11 +22,12 @@ import kotlin.random.Random
 /**
  * 毛笔笔触模型。
  *
- * - 粗细：手写笔用压力；手指用速度（越快越细），并做平滑，起笔略顿、收笔出锋。
+ * - 笔头：笔尖先触纸，压下后笔肚才铺开，笔尖拖在笔肚后面；起笔、转折、收笔的锋都由此而来。
+ * - 粗细：手写笔用压力；手指用速度（越快越细）与停留时间（按住慢慢压开）。
  * - 墨量：每走一段消耗墨，墨少时笔毫分叉出现「飞白」，墨尽则只剩干擦痕。
  * - 晕染：宣纸上慢行且墨足时，边缘有一圈淡淡的洇墨。
  *
- * 每一笔按插值后的轨迹「盖印」圆形笔肚，墨少时改为按笔毫逐根绘制。
+ * 每一笔按插值后的轨迹「盖印」笔尖到笔肚的水滴形，墨少时笔肚改为按笔毫逐根绘制。
  * StrokeBuilder 增量处理新点，只画新增的一小段，所以写长笔画也不会越写越卡。
  */
 class StrokeBuilder(
@@ -48,7 +54,6 @@ class StrokeBuilder(
     private var lastX = 0f
     private var lastY = 0f
     private var lastT = 0L
-    private var width = 0f
     private var travelled = 0f
     private var count = 0
     private var speed = 0f
@@ -107,86 +112,180 @@ class StrokeBuilder(
         }
     }
 
+    // ---------------------------------------------------------------- 笔头物理
+    //
+    // 把毛笔看成：手（输入点）带着笔肚中心 H 走，笔尖 T 像拴在 H 后面的一缕毫，被拖着走。
+    // depth 是笔压下去的程度（0 只是笔尖沾纸，1 是笔肚全压开）：
+    //  - 手写笔：跟着压力走；手指：越慢压得越深，按住不动会慢慢压开。
+    //  - 压下需要时间（毫要弯下去），所以刚碰纸只有一个小尖点，不会一落笔就是大圆点。
+    // 每一步盖的印是笔肚圆与笔尖小圆的外包形（水滴形），于是起笔尖、转折有棱角、
+    // 提笔时笔肚先离纸、笔尖最后离开，自然拉出锋。
+    // 所有计算只用记录下来的点与时间，回放作品时和书写时一模一样。
+
+    private var hx = 0f
+    private var hy = 0f
+    private var tx = 0f
+    private var ty = 0f
+    private var depth = 0f
+    private var vx = 0f
+    private var vy = 0f
+    private var lastPr = -1f
+    private val hull = Path()
+
+    private fun radius(d: Float): Float {
+        val dd = d.coerceIn(0f, 1f)
+        return maxW * 0.5f * (0.9f * dd.pow(0.85f) + 0.1f * min(1f, dd * 14f))
+    }
+
+    /** 笔尖能拖在笔肚后面多远：软毫、压得深就长。 */
+    private fun contactLen(d: Float): Float = maxW * (0.32f + 0.62f * brush.softness) * d.coerceIn(0f, 1f).pow(0.7f)
+
+    private fun targetDepth(pr: Float): Float {
+        if (pr >= 0f) {
+            val p = pr.coerceIn(0f, 1f)
+            return 0.04f + 0.96f * p.pow(1.15f)
+        }
+        val vn = speed / max(0.5f, density) // dp/ms
+        return (0.84f - vn * 0.34f * (0.5f + brush.softness)).coerceIn(0.2f, 0.84f)
+    }
+
+    private fun updateDepth(dt: Float, pr: Float, lifting: Boolean) {
+        if (dt <= 0f) return
+        val stylus = pr >= 0f
+        val tgt = if (lifting) 0f else targetDepth(pr)
+        val tau = when {
+            lifting -> if (stylus) 18f else 26f
+            // 手指：停着压得慢（轻点只是一小点），边走边压就快，起笔的尖不会拖太长
+            tgt > depth -> if (stylus) 30f else 130f / (1f + speed / max(0.5f, density) * 5f)
+            else -> if (stylus) 24f else 80f
+        }
+        depth += (tgt - depth) * (1f - exp(-dt / tau))
+    }
+
+    private fun updateTip(dt: Float) {
+        val len = contactLen(depth)
+        var dx = tx - hx
+        var dy = ty - hy
+        val dl = hypot(dx, dy)
+        if (dl > len) {
+            val k = if (dl > 1e-4f) len / dl else 0f
+            dx *= k; dy *= k
+            tx = hx + dx; ty = hy + dy
+        }
+        // 毫有弹性：停下时笔尖慢慢回到笔肚下面
+        val relax = (1f - exp(-dt / 240f)) * 0.6f
+        tx += (hx - tx) * relax
+        ty += (hy - ty) * relax
+    }
+
+    /** 笔肚从当前位置走到 (x, y)，用时 dt 毫秒，途中按间距盖印。 */
+    private fun moveTo(x: Float, y: Float, dt: Float, pr: Float, lifting: Boolean = false) {
+        val dist = hypot(x - hx, y - hy)
+        val spacing = max(0.7f, radius(depth) * 0.22f)
+        val n = max(1, ceil(max(dist / spacing, dt / 12f)).toInt()).coerceAtMost(600)
+        val sx = (x - hx) / n
+        val sy = (y - hy) / n
+        val sdt = dt / n
+        val seg = hypot(sx, sy)
+        if (seg > 0.01f) lastAngle = atan2(sy, sx)
+        for (i in 1..n) {
+            hx += sx; hy += sy
+            updateDepth(sdt, pr, lifting)
+            updateTip(sdt)
+            travelled += seg
+            val w = radius(depth) * 2f
+            consume(seg + sdt * 0.02f * density, w)
+            prevW = w
+            footprint(travelled)
+        }
+    }
+
     fun add(p: InkPoint) {
+        val t = if (count == 0) p.t else max(p.t, lastT)
         if (count == 0) {
-            lastX = p.x; lastY = p.y; lastT = p.t
+            lastX = p.x; lastY = p.y; lastT = t
             prevRawX = p.x; prevRawY = p.y; prevMidX = p.x; prevMidY = p.y
-            width = targetWidth(p, 0f) * 0.75f
-            prevW = width
-            // 起笔：轻轻一顿，墨点略圆
-            stamp(p.x, p.y, width * 0.9f, 0f)
+            hx = p.x; hy = p.y; tx = p.x; ty = p.y
+            lastPr = p.pressure
+            // 刚碰纸：只是笔尖一点
+            depth = if (p.pressure >= 0f) min(0.08f, targetDepth(p.pressure)) else 0.05f
+            prevW = radius(depth) * 2f
+            footprint(0f)
             count = 1
             return
         }
         val dx = p.x - prevRawX
         val dy = p.y - prevRawY
         val dist = hypot(dx, dy)
-        if (dist < 0.6f) return
-        val dt = max(1L, p.t - lastT).toFloat()
-        val v = dist / dt // px/ms
+        val dt = (t - lastT).toFloat()
+        if (dist < 0.6f) {
+            // 停笔不动：笔慢慢压下，墨往四周铺开
+            if (dt > 0f) {
+                speed *= exp(-dt / 60f)
+                vx *= exp(-dt / 60f); vy *= exp(-dt / 60f)
+                moveTo(hx, hy, dt, p.pressure)
+                lastT = t
+                lastPr = p.pressure
+            }
+            return
+        }
+        val dtc = max(1f, dt)
+        val v = dist / dtc // px/ms
         speed += (v - speed) * 0.35f
-        val target = targetWidth(p, speed)
-        width += (target - width) * if (p.pressure >= 0) 0.5f else 0.22f
+        vx += (dx / dtc - vx) * 0.35f
+        vy += (dy / dtc - vy) * 0.35f
 
         val midX = (prevRawX + p.x) / 2f
         val midY = (prevRawY + p.y) / 2f
-        drawQuad(prevMidX, prevMidY, prevRawX, prevRawY, midX, midY, prevW, width)
+        drawQuad(prevMidX, prevMidY, prevRawX, prevRawY, midX, midY, dt, lastPr, p.pressure)
         prevMidX = midX; prevMidY = midY
         prevRawX = p.x; prevRawY = p.y
-        prevW = width
-        lastT = p.t
-        lastAngle = atan2(dy, dx)
+        lastT = t
+        lastPr = p.pressure
         count++
     }
 
-    /** 收笔：补完最后半段，速度快时拉出锋尖。 */
+    /** 收笔：手顺势再走一小段，笔肚离纸收拢，笔尖最后离开。快写拉出长锋，慢写收得圆。 */
     fun finish() {
         if (count == 0) return
-        drawQuad(prevMidX, prevMidY, prevRawX, prevRawY, prevRawX, prevRawY, prevW, prevW)
-        val fast = speed > 0.9f
-        if (fast) {
-            val len = min(maxW * 1.6f, speed * 18f * density / 2.6f)
-            val steps = max(4, (len / max(1f, prevW * 0.18f)).toInt())
-            for (i in 1..steps) {
-                val f = i / steps.toFloat()
-                val x = prevRawX + cos(lastAngle) * len * f
-                val y = prevRawY + sin(lastAngle) * len * f
-                stamp(x, y, prevW * (1f - f).pow(1.4f), len * f)
+        drawQuad(prevMidX, prevMidY, prevRawX, prevRawY, prevRawX, prevRawY, 8f, lastPr, lastPr)
+        val maxTravel = maxW * 1.3f
+        var gone = 0f
+        var i = 0
+        while (depth > 0.012f && i < 40) {
+            val dt = 6f
+            val f = exp(-i * dt / 45f)
+            var mx = vx * f * dt
+            var my = vy * f * dt
+            val d = hypot(mx, my)
+            if (gone + d > maxTravel) {
+                val k = max(0f, maxTravel - gone) / max(d, 1e-4f)
+                mx *= k; my *= k
             }
+            gone += hypot(mx, my)
+            moveTo(hx + mx, hy + my, dt, lastPr, lifting = true)
+            i++
         }
     }
 
-    private fun targetWidth(p: InkPoint, v: Float): Float {
-        val soft = brush.softness
-        return if (p.pressure >= 0f) {
-            // 手写笔：压力 0.05..1 映射到 25%..100%
-            val pr = p.pressure.coerceIn(0.05f, 1f)
-            maxW * (0.22f + 0.78f * pr.pow(1.25f))
-        } else {
-            // 手指：速度越快越细，软笔变化大
-            val f = (1.15f - v * 0.55f * soft).coerceIn(0.28f, 1.0f)
-            maxW * f
-        }
-    }
-
-    private fun drawQuad(x0: Float, y0: Float, cx: Float, cy: Float, x1: Float, y1: Float, w0: Float, w1: Float) {
+    private fun drawQuad(
+        x0: Float, y0: Float, cx: Float, cy: Float, x1: Float, y1: Float,
+        dt: Float, pr0: Float, pr1: Float,
+    ) {
         val approx = hypot(cx - x0, cy - y0) + hypot(x1 - cx, y1 - cy)
-        if (approx < 0.01f) return
-        val step = max(0.8f, min(w0, w1) * 0.16f)
+        if (approx < 0.01f) {
+            if (dt > 0f) moveTo(hx, hy, dt, pr1)
+            return
+        }
+        val step = max(1.2f, radius(depth) * 0.5f)
         val n = max(1, (approx / step).toInt())
-        var px = x0
-        var py = y0
         for (i in 1..n) {
             val t = i / n.toFloat()
             val mt = 1 - t
             val x = mt * mt * x0 + 2 * mt * t * cx + t * t * x1
             val y = mt * mt * y0 + 2 * mt * t * cy + t * t * y1
-            val w = w0 + (w1 - w0) * t
-            val seg = hypot(x - px, y - py)
-            travelled += seg
-            consume(seg, w)
-            stamp(x, y, w, travelled)
-            px = x; py = y
+            val pr = if (pr0 >= 0f && pr1 >= 0f) pr0 + (pr1 - pr0) * t else pr1
+            moveTo(x, y, dt / n, pr)
         }
     }
 
@@ -194,6 +293,45 @@ class StrokeBuilder(
         // 粗笔费墨；满墨大约能写 3~6 个大字
         val cost = seg * w / (maxW * maxW * 260f * brush.capacity)
         inkLeft = max(0f, inkLeft - cost)
+    }
+
+    /** 一个印：笔尖到笔肚的水滴形外包，再在笔肚上画毫纹、墨色厚薄、飞白。 */
+    private fun footprint(along: Float) {
+        val rb = radius(depth)
+        if (rb < 0.25f) return
+        val rt = max(0.35f, rb * 0.1f)
+        markDirty(tx, ty, rt)
+        val wet = inkLeft
+        val dry = ((0.42f - wet) / 0.42f).coerceIn(0f, 1f)
+        val baseAlpha = ink.alpha * (0.55f + 0.45f * min(1f, wet * 2.2f))
+        val d = hypot(tx - hx, ty - hy)
+        if (d > rb * 0.25f) {
+            hullPath(hx, hy, rb * 0.92f, tx, ty, rt)
+            // 拖在后面的笔尖墨少，干笔时更淡
+            paint.color = withAlpha(ink.color, baseAlpha * (1f - dry * 0.75f) * 0.9f)
+            canvas.drawPath(hull, paint)
+        }
+        stamp(hx, hy, rb * 2f, along)
+    }
+
+    /** 两个圆的外公切线围成的形状（含两圆）。 */
+    private fun hullPath(x1: Float, y1: Float, r1: Float, x2: Float, y2: Float, r2: Float) {
+        hull.rewind()
+        val d = hypot(x2 - x1, y2 - y1)
+        if (d <= abs(r1 - r2) + 0.01f) {
+            hull.addCircle(x1, y1, max(r1, r2), Path.Direction.CW)
+            return
+        }
+        val a = atan2(y2 - y1, x2 - x1)
+        val b = acos(((r1 - r2) / d).coerceIn(-1f, 1f))
+        val c1 = cos(a + b); val s1 = sin(a + b)
+        val c2 = cos(a - b); val s2 = sin(a - b)
+        hull.moveTo(x1 + r1 * c1, y1 + r1 * s1)
+        hull.lineTo(x2 + r2 * c1, y2 + r2 * s1)
+        hull.lineTo(x2 + r2 * c2, y2 + r2 * s2)
+        hull.lineTo(x1 + r1 * c2, y1 + r1 * s2)
+        hull.close()
+        hull.addCircle(x2, y2, r2, Path.Direction.CW)
     }
 
     private fun stamp(x: Float, y: Float, w0: Float, along: Float) {
