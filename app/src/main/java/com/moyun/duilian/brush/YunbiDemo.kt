@@ -89,7 +89,6 @@ object YunbiPainter {
 
     private val inkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val brushPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val path = Path()
 
     /** 时刻 t 的状态：位置、深浅、阶段、行进方向。 */
@@ -115,9 +114,27 @@ object YunbiPainter {
         )
     }
 
-    /** 画到时刻 t 为止的墨迹。 */
-    fun drawInk(c: Canvas, plan: List<YSample>, t: Float, color: Int, rMax: Float = R_MAX) {
+    private val sweep = Path()
+
+    /**
+     * 画到时刻 t 为止的墨迹。
+     *
+     * 有字形轮廓时，墨迹就是这一笔的楷书轮廓，随笔尖走到哪里展开到哪里：起笔的方折、顿笔的笔肚、
+     * 撇捺的出锋都照字形来，不再用一串圆点拼（半透明圆点叠在一起会出现一颗颗深色的点）。
+     * 没有轮廓时，把沿途的圆并成一个形状一次画完，颜色同样均匀。
+     */
+    fun drawInk(c: Canvas, plan: List<YSample>, t: Float, color: Int, rMax: Float = R_MAX, outline: Path? = null) {
+        if (plan.size < 2) return
         inkPaint.color = color
+        val whole = t >= plan.last().t
+        if (outline != null && whole) {
+            c.drawPath(outline, inkPaint)
+            return
+        }
+        sweep.reset()
+        sweep.fillType = Path.FillType.WINDING
+        // 展开范围：轮廓模式下要盖住整笔的宽度，所以用比笔肚大的圆
+        val grow = if (outline != null) 1.45f else 1f
         for (i in 1 until plan.size) {
             val a = plan[i - 1]
             if (a.t > t) break
@@ -127,14 +144,23 @@ object YunbiPainter {
             val ey = a.y + (b.y - a.y) * f
             val ep = a.press + (b.press - a.press) * f
             val dist = hypot(ex - a.x, ey - a.y)
-            val r0 = radius(a.press, rMax)
-            val step = max(2.5f, min(r0, radius(ep, rMax)) * 0.3f)
+            val r0 = if (outline != null) rMax * grow else radius(a.press, rMax)
+            val step = max(3f, r0 * 0.35f)
             val n = max(1, (dist / step).toInt())
             for (k in 0..n) {
                 val g = k / n.toFloat()
-                val r = radius(a.press + (ep - a.press) * g, rMax)
-                if (r > 0.4f) c.drawCircle(a.x + (ex - a.x) * g, a.y + (ey - a.y) * g, r, inkPaint)
+                val r = if (outline != null) rMax * grow else radius(a.press + (ep - a.press) * g, rMax)
+                if (r > 0.4f) sweep.addCircle(a.x + (ex - a.x) * g, a.y + (ey - a.y) * g, r, Path.Direction.CW)
             }
+        }
+        if (sweep.isEmpty) return
+        if (outline != null) {
+            c.save()
+            c.clipPath(sweep)
+            c.drawPath(outline, inkPaint)
+            c.restore()
+        } else {
+            c.drawPath(sweep, inkPaint)
         }
     }
 
@@ -153,12 +179,6 @@ object YunbiPainter {
         ax /= al; ay /= al
         val nx = -ay
         val ny = ax
-        // 笔肚着纸的范围
-        if (p > 0.02f) {
-            ringPaint.color = Color.argb(150, 255, 250, 235)
-            ringPaint.strokeWidth = 5f
-            c.drawCircle(s.x, s.y, radius(p, rMax), ringPaint)
-        }
         val headLen = 170f * (1f - 0.32f * p)
         val headW = 34f * (1f + 0.75f * p)
         val bx = s.x + ax * headLen

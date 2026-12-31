@@ -451,7 +451,7 @@ class BrushCanvasView(context: Context) : View(context) {
                 if (animating) animator?.end()
                 if (demo != null) stopDemo()
                 if (sealMode) {
-                    sh.add(SealRecord((event.getX(i) - ox) / s, (event.getY(i) - oy) / s, sealText, 0.2f, Random.nextInt()), sealTypeface)
+                    sh.add(SealRecord((event.getX(i) - ox) / s, (event.getY(i) - oy) / s, sealText, 0.2f, sealText.hashCode()), sealTypeface)
                     sealMode = false
                     listener?.onSealPlaced()
                     invalidate()
@@ -693,13 +693,13 @@ class BrushCanvasView(context: Context) : View(context) {
         for (i in 0 until d.count) {
             val dur = demoDurations[i]
             if (t >= dur + GAP) {
-                YunbiPainter.drawInk(c, tc.plans[i], Float.MAX_VALUE, doneColor, tc.rMax)
+                YunbiPainter.drawInk(c, tc.plans[i], Float.MAX_VALUE, doneColor, tc.rMax, d.outlines[i])
                 t -= dur + GAP
                 continue
             }
             finished = false
             if (t > 0) {
-                YunbiPainter.drawInk(c, tc.plans[i], t.toFloat(), doneColor, tc.rMax)
+                YunbiPainter.drawInk(c, tc.plans[i], t.toFloat(), doneColor, tc.rMax, d.outlines[i])
                 YunbiPainter.at(tc.plans[i], t.toFloat())?.let { at ->
                     if (!at.done) YunbiPainter.drawBrush(c, at, tc.rMax)
                     caption = "「${d.char}」" + YunbiPainter.caption(i, tc.kinds[i], at.stage)

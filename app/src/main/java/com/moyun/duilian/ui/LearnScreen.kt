@@ -299,6 +299,8 @@ fun LearnScreen(vm: AppViewModel, onClose: () -> Unit) {
                                             ).padding(horizontal = 6.dp, vertical = 3.dp).fillMaxWidth(),
                                         )
                                     }
+                                    Text("欧阳询《八诀》：" + k.jue, style = MaterialTheme.typography.bodyMedium, color = Hue.Ink)
+                                    Text("名家对照：" + k.mingjia, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     Text("写的时候，走到哪一段，哪一段就会标红。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
@@ -314,8 +316,9 @@ fun LearnScreen(vm: AppViewModel, onClose: () -> Unit) {
                             }
                         }
                         Text(
-                            "笔法讲解依据传统楷书笔法（永字八法：侧、勒、努、趯、策、掠、啄、磔）和常见楷书入门讲法整理；" +
-                                "字形与笔顺来自开源的 Make Me a Hanzi 数据（文鼎 PL 楷体）。示范的提按一半取自字形本身的粗细，一半按典型写法。",
+                            "笔法讲解依据传统楷书笔法（永字八法：侧、勒、努、趯、策、掠、啄、磔）、欧阳询《八诀》和欧、颜、柳三家楷书的常见讲法整理；" +
+                                "示范的字形与笔顺来自开源的 Make Me a Hanzi 数据（文鼎 PL 楷体，Arphic 公共许可证），墨迹照这个楷体的笔画轮廓随笔展开。" +
+                                "它是规范楷体，不是某一位名家的碑帖原字。",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }

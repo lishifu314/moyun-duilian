@@ -30,8 +30,29 @@ jobs:
       - name: 单元测试（格律检查与离线撰联）
         run: ./gradlew :core:test --stacktrace
 
+      # 固定签名：仓库 Secret「SIGNING_SEED」存在时，每次都由它算出同一把钥匙，
+      # 新版可以直接覆盖安装。钥匙只在这台临时机器上生成，用完删除，不进仓库也不打印。
+      - name: 准备固定签名
+        env:
+          SIGNING_SEED: ${{ secrets.SIGNING_SEED }}
+        run: |
+          if [ -z "$SIGNING_SEED" ]; then
+            echo "::warning::没有设置 SIGNING_SEED，这次用临时签名，装新版前要先卸载旧版"
+            exit 0
+          fi
+          python3 -m pip install -q --user cryptography
+          python3 tools/fixed_key.py "$RUNNER_TEMP/moyun.p12"
+          P=$(cat "$RUNNER_TEMP/moyun.p12.pass"); echo "::add-mask::$P"
+          echo "MOYUN_KEYSTORE=$RUNNER_TEMP/moyun.p12" >> "$GITHUB_ENV"
+          echo "MOYUN_KEYPASS=$P" >> "$GITHUB_ENV"
+          rm "$RUNNER_TEMP/moyun.p12.pass"
+
       - name: 编译调试版 APK
         run: ./gradlew :app:assembleDebug --stacktrace
+
+      - name: 删除签名钥匙
+        if: always()
+        run: rm -f "$RUNNER_TEMP/moyun.p12"
 
       - uses: actions/upload-artifact@v4
         with:

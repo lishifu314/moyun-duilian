@@ -12,11 +12,26 @@ android {
         applicationId = "com.moyun.duilian"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "0.7.0"
+        versionCode = 8
+        versionName = "0.8.0"
+    }
+
+    // 固定签名：CI 用仓库 Secret 算出同一把钥匙（见 tools/fixed_key.py），本地没有就用默认调试签名
+    val fixedStore = System.getenv("MOYUN_KEYSTORE")?.let { file(it) }?.takeIf { it.exists() }
+    signingConfigs {
+        if (fixedStore != null) create("fixed") {
+            storeFile = fixedStore
+            storeType = "PKCS12"
+            storePassword = System.getenv("MOYUN_KEYPASS")
+            keyAlias = "moyun"
+            keyPassword = System.getenv("MOYUN_KEYPASS")
+        }
     }
 
     buildTypes {
+        debug {
+            signingConfigs.findByName("fixed")?.let { signingConfig = it }
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
