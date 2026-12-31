@@ -55,8 +55,8 @@ private val genCategories = Category.entries.filter { it != Category.FAMOUS }
 fun InspireScreen(vm: AppViewModel, wide: Boolean) {
     var presetCat by rememberSaveable { mutableStateOf(Category.SPRING) }
     val presets = PresetCouplets.byCategory(presetCat)
-    val full = GridItemSpan(Int.MAX_VALUE)
 
+    // 整行条目用 maxLineSpan：0.6 以前写成 GridItemSpan(Int.MAX_VALUE)，跨度相加溢出，整页一个条目都排不出来（灵感页空白）
     LazyVerticalGrid(
         columns = GridCells.Adaptive(if (wide) 220.dp else 160.dp),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
@@ -64,10 +64,10 @@ fun InspireScreen(vm: AppViewModel, wide: Boolean) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxSize(),
     ) {
-        item(span = { full }) { PageTitle("墨韵对联", "择一副好联，挥毫迎新岁", Modifier.padding(horizontal = 0.dp)) }
+        item(span = { GridItemSpan(maxLineSpan) }) { PageTitle("墨韵对联", "择一副好联，挥毫迎新岁", Modifier.padding(horizontal = 0.dp)) }
 
         // 今日一联：按日期从全部名联里取一副，打开就有东西可写
-        item(span = { full }) {
+        item(span = { GridItemSpan(maxLineSpan) }) {
             val today = remember { java.time.LocalDate.now().toEpochDay() }
             val pick = remember(today) { PresetCouplets.all.let { it[Math.floorMod(today * 37 + 11, it.size.toLong()).toInt()] } }
             PaperCard(Modifier.fillMaxWidth()) {
@@ -79,7 +79,7 @@ fun InspireScreen(vm: AppViewModel, wide: Boolean) {
             }
         }
 
-        item(span = { full }) {
+        item(span = { GridItemSpan(maxLineSpan) }) {
             PaperCard(Modifier.fillMaxWidth().clickable { vm.openLearn() }) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Outlined.School, null, tint = Hue.Cinnabar, modifier = Modifier.size(30.dp))
@@ -93,7 +93,7 @@ fun InspireScreen(vm: AppViewModel, wide: Boolean) {
             }
         }
 
-        item(span = { full }) {
+        item(span = { GridItemSpan(maxLineSpan) }) {
             PaperCard {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SectionHeader("智能撰联")
@@ -137,14 +137,14 @@ fun InspireScreen(vm: AppViewModel, wide: Boolean) {
         }
 
         if (vm.results.isNotEmpty()) {
-            item(span = { full }) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
                 SectionHeader("撰得 ${vm.results.size} 副") {
                     TextButton(onClick = vm::generateOffline, enabled = !vm.generating) { Text("换一批") }
                 }
             }
             itemsIndexed(vm.results, key = { i, c -> "r$i" + c.id }) { _, c -> ActionCard(c, vm) }
         } else {
-            item(span = { full }) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
                 Text(
                     "选好主题，点「离线撰联」马上撰出 6 副；也可以直接在下面的名联里挑。",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -153,7 +153,7 @@ fun InspireScreen(vm: AppViewModel, wide: Boolean) {
             }
         }
 
-        item(span = { full }) {
+        item(span = { GridItemSpan(maxLineSpan) }) {
             Column {
                 Spacer(Modifier.height(6.dp))
                 SectionHeader("名联雅集")
@@ -165,9 +165,9 @@ fun InspireScreen(vm: AppViewModel, wide: Boolean) {
             }
         }
         if (presets.isEmpty()) {
-            item(span = { full }) { Text("这一类暂时没有收录名联", style = MaterialTheme.typography.bodyMedium) }
+            item(span = { GridItemSpan(maxLineSpan) }) { Text("这一类暂时没有收录名联", style = MaterialTheme.typography.bodyMedium) }
         } else {
-            item(span = { full }) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
                 Text("共 ${presets.size} 副，点联文去创作页排版，点「挥毫」直接去写。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             itemsIndexed(presets, key = { i, c -> "p$i" + c.id }) { _, c -> ActionCard(c, vm) }
