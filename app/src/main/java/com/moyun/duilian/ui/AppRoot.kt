@@ -64,13 +64,14 @@ fun AppRoot(vm: AppViewModel = viewModel()) {
     if (vm.greetingOpen) GreetingDialog(vm) { vm.greetingOpen = false }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 600.dp
+        val tall = maxHeight >= 480.dp
         PaperBackground {
             if (wide) {
                 Scaffold(containerColor = Color.Transparent, snackbarHost = { SnackbarHost(snackbar) }) { pad ->
                     Row(Modifier.padding(pad).fillMaxSize()) {
                         if (!(vm.tab == Tab.WRITE && vm.focusWrite)) NavigationRail(containerColor = Color.Transparent, modifier = Modifier.fillMaxHeight()) {
                             // 横屏手机高度不够时不放印章，免得最下面的导航被挤出去
-                            if (maxHeight >= 480.dp) {
+                            if (tall) {
                                 Spacer(Modifier.height(12.dp))
                                 Seal("墨韵", 44.dp)
                                 Spacer(Modifier.height(24.dp))
