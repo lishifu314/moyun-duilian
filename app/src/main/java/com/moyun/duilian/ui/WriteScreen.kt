@@ -326,7 +326,7 @@ fun WriteScreen(vm: AppViewModel, wide: Boolean) {
         }
     }
 
-    if (wide) {
+    if (wide && !short) {
         Row(Modifier.fillMaxSize().padding(if (vm.focusWrite) 8.dp else 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             if (!vm.focusWrite) Column(Modifier.width(230.dp).fillMaxHeight()) {
                 SectionHeader("选纸")
