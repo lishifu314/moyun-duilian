@@ -54,6 +54,9 @@ import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Gesture
 import androidx.compose.material.icons.outlined.School
 import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Fullscreen
+import androidx.compose.material.icons.outlined.FullscreenExit
+import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -117,6 +120,7 @@ import com.moyun.duilian.render.PaperStyle
 import com.moyun.duilian.ui.theme.Hue
 import com.moyun.duilian.util.ImageExporter
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.max
@@ -157,8 +161,54 @@ fun WriteScreen(vm: AppViewModel, wide: Boolean) {
     val traceTf = remember(traceFont) { CalligraphyFont.typeface(ctx, traceFont) }
 
     LaunchedEffect(d.upper, d.lower, d.horizontal) { vm.loadStrokes(ctx) }
+    // 提示几秒后自己消失，不一直挡着纸
+    LaunchedEffect(hint) { if (hint != null) { delay(4500); hint = null } }
     // 写字的纸跟随创作页选的纸
     LaunchedEffect(d.paper) { if (w.paper != d.paper) w.paper = d.paper }
+
+    // 常用操作：运笔示范、描红、教我写。放在底部工具条上，单手拇指够得着
+    val onDemo: () -> Unit = {
+        if (demoPlaying) {
+            view?.stopDemo()
+            demoPlaying = false
+        } else {
+            val cells = if (whole) text.indices.toList() else listOfNotNull(w.focus.takeIf { it in text.indices })
+            val items = cells.mapNotNull { i -> w.strokeData[text[i]]?.let { i to it } }
+            val lacking = cells.map { text[it] }.filter { w.strokeData[it] == null }.distinct()
+            when {
+                cells.isEmpty() -> hint = "这一格没有对应的字"
+                w.strokeLoading && items.isEmpty() -> hint = "笔顺数据还在读取，稍等一下再点"
+                w.strokeError != null && items.isEmpty() -> {
+                    hint = "笔顺数据读取失败（${w.strokeError}），已重新读取，请再点一次"
+                    vm.loadStrokes(ctx)
+                }
+                items.isEmpty() -> hint = "「${lacking.joinToString("")}」不在笔顺库里（库里收了 3774 个常用简体字，繁体和生僻字暂时没有）"
+                else -> {
+                    hint = when {
+                        lacking.isNotEmpty() -> "「${lacking.joinToString("")}」不在笔顺库里，演示时跳过"
+                        w.traceMode == TraceMode.FONT -> "示范按标准楷书字形写，这一格先收起范字；想照着示范描，点「描红」"
+                        else -> null
+                    }
+                    demoPlaying = true
+                    view?.playStrokeOrder(items)
+                }
+            }
+        }
+    }
+    val onTrace: () -> Unit = {
+        w.traceMode = if (w.traceMode == TraceMode.STROKES) TraceMode.FONT else TraceMode.STROKES
+        if (w.traceMode == TraceMode.STROKES) {
+            val lacking = text.filter { w.strokeData[it] == null }.toSet()
+            hint = when {
+                w.strokeLoading -> "笔顺数据还在读取，读好后描红会自动显示"
+                lacking.isNotEmpty() -> "「${lacking.joinToString("")}」不在笔顺库里，这几格用范字代替"
+                else -> "浅红是字形，数字是每一笔的起笔处和先后顺序"
+            }
+        }
+    }
+    val onLearn: () -> Unit = {
+        vm.openLearn(if (w.target == WriteTarget.FU) '福' else text.getOrNull(if (whole) 0 else w.focus))
+    }
 
     val canvasArea: @Composable (Modifier) -> Unit = { m ->
         Box(m.clip(RoundedCornerShape(14.dp)).border(1.dp, Hue.Gold.copy(alpha = 0.55f), RoundedCornerShape(14.dp))) {
@@ -189,61 +239,27 @@ fun WriteScreen(vm: AppViewModel, wide: Boolean) {
                 modifier = Modifier.fillMaxSize(),
             )
 
-            // 顶部：当前在写哪张、第几字；整条 / 逐字切换；下一行是笔顺演示与描红
-            Column(
+            // 顶部只留一行：在写第几字、整条/逐字、专心写
+            Row(
                 Modifier.fillMaxWidth().padding(10.dp).onSizeChanged { topPx = it.height + with(density) { 10.dp.roundToPx() } },
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    val cur = if (w.target == WriteTarget.FU) "" else text.getOrNull(w.focus)?.let { "「$it」" } ?: ""
-                    Pill(
-                        if (whole) "${w.target.label} · ${n}字" else if (w.target == WriteTarget.FU) "福字斗方" else "${w.target.label} · 第${w.focus + 1}/${n}字$cur",
+                val cur = if (w.target == WriteTarget.FU) "" else text.getOrNull(w.focus)?.let { "「$it」" } ?: ""
+                Pill(
+                    if (w.target == WriteTarget.FU) "福字斗方" else if (whole) "${w.target.label} · ${n}字" else "${w.target.label} · ${w.focus + 1}/${n}$cur",
+                )
+                Spacer(Modifier.weight(1f))
+                if (w.target != WriteTarget.FU) Segmented(listOf("整条", "逐字"), if (whole) 0 else 1) { w.wholeView = it == 0 }
+                Spacer(Modifier.width(6.dp))
+                Box(
+                    Modifier.size(36.dp).clip(CircleShape).background(Color(0xB31C1B19)).clickable { vm.focusWrite = !vm.focusWrite },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        if (vm.focusWrite) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen,
+                        if (vm.focusWrite) "退出专心写" else "专心写（收起导航和选纸）",
+                        tint = Hue.Gold, modifier = Modifier.size(22.dp),
                     )
-                    Spacer(Modifier.weight(1f))
-                    if (w.target != WriteTarget.FU) Segmented(listOf("整条", "逐字"), if (whole) 0 else 1) { w.wholeView = it == 0 }
-                }
-                Spacer(Modifier.height(6.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                    // 不会写毛笔字：一笔一笔教
-                    RoundTool(Icons.Outlined.School, "教我写") {
-                        vm.openLearn(if (w.target == WriteTarget.FU) '福' else text.getOrNull(if (whole) 0 else w.focus))
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    // 笔顺：逐字时演示这一个字，整条时一字接一字演示
-                    RoundTool(Icons.Outlined.PlayArrow, if (demoPlaying) "示范中" else "运笔示范") {
-                        val cells = if (whole) text.indices.toList() else listOfNotNull(w.focus.takeIf { it in text.indices })
-                        val items = cells.mapNotNull { i -> w.strokeData[text[i]]?.let { i to it } }
-                        val lacking = cells.map { text[it] }.filter { w.strokeData[it] == null }.distinct()
-                        when {
-                            cells.isEmpty() -> hint = "这一格没有对应的字"
-                            w.strokeLoading && items.isEmpty() -> hint = "笔顺数据还在读取，稍等一下再点"
-                            w.strokeError != null && items.isEmpty() -> {
-                                hint = "笔顺数据读取失败（${w.strokeError}），已重新读取，请再点一次"
-                                vm.loadStrokes(ctx)
-                            }
-                            items.isEmpty() -> hint = "「${lacking.joinToString("")}」不在笔顺库里（库里收了 3774 个常用简体字，繁体和生僻字暂时没有）"
-                            else -> {
-                                hint = when {
-                                    lacking.isNotEmpty() -> "「${lacking.joinToString("")}」不在笔顺库里，演示时跳过"
-                                    w.traceMode == TraceMode.FONT -> "示范按标准楷书字形写，这一格先收起范字；想照着示范描，点「描红」"
-                                    else -> null
-                                }
-                                demoPlaying = true
-                                view?.playStrokeOrder(items)
-                            }
-                        }
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    RoundTool(Icons.Outlined.Gesture, if (w.traceMode == TraceMode.STROKES) "描红中" else "描红") {
-                        w.traceMode = if (w.traceMode == TraceMode.STROKES) TraceMode.FONT else TraceMode.STROKES
-                        if (w.traceMode == TraceMode.STROKES) {
-                            val lacking = text.filter { w.strokeData[it] == null }.toSet()
-                            hint = when {
-                                w.strokeLoading -> "笔顺数据还在读取，读好后描红会自动显示"
-                                lacking.isNotEmpty() -> "「${lacking.joinToString("")}」不在笔顺库里，这几格用范字代替"
-                                else -> "浅红是字形，数字是每一笔的起笔处和先后顺序"
-                            }
-                        }
-                    }
                 }
             }
 
@@ -255,7 +271,8 @@ fun WriteScreen(vm: AppViewModel, wide: Boolean) {
             hint?.let {
                 Text(
                     it, color = Color.White, fontSize = 14.sp,
-                    modifier = Modifier.align(Alignment.Center)
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                        .padding(bottom = with(density) { panelPx.toDp() } + 12.dp, start = 16.dp, end = 16.dp)
                         .background(Color(0xD91C1B19), RoundedCornerShape(20.dp))
                         .clickable { hint = null }
                         .padding(horizontal = 16.dp, vertical = 8.dp),
@@ -296,6 +313,10 @@ fun WriteScreen(vm: AppViewModel, wide: Boolean) {
                     vm.tab = Tab.CREATE
                 },
                 onSaveWork = { vm.saveWork(ctx) },
+                demoPlaying = demoPlaying,
+                onDemo = onDemo,
+                onTrace = onTrace,
+                onLearn = onLearn,
                 modifier = Modifier.align(Alignment.BottomCenter).widthIn(max = 760.dp).fillMaxWidth()
                     .onSizeChanged { panelPx = it.height },
             )
@@ -303,8 +324,8 @@ fun WriteScreen(vm: AppViewModel, wide: Boolean) {
     }
 
     if (wide) {
-        Row(Modifier.fillMaxSize().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Column(Modifier.width(230.dp).fillMaxHeight()) {
+        Row(Modifier.fillMaxSize().padding(if (vm.focusWrite) 8.dp else 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            if (!vm.focusWrite) Column(Modifier.width(230.dp).fillMaxHeight()) {
                 SectionHeader("选纸")
                 DoorPicker(vm, Modifier.fillMaxWidth().height(320.dp))
                 Spacer(Modifier.height(8.dp))
@@ -313,10 +334,19 @@ fun WriteScreen(vm: AppViewModel, wide: Boolean) {
             canvasArea(Modifier.weight(1f).fillMaxHeight())
         }
     } else {
-        Column(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp)) {
-            DoorPicker(vm, Modifier.fillMaxWidth().height(126.dp))
-            PickerCaption()
-            Spacer(Modifier.height(6.dp))
+        var doorOpen by remember { mutableStateOf(false) }
+        Column(Modifier.fillMaxSize().padding(horizontal = if (vm.focusWrite) 4.dp else 12.dp, vertical = if (vm.focusWrite) 4.dp else 8.dp)) {
+            if (!vm.focusWrite) {
+                TargetBar(vm, doorOpen) { doorOpen = !doorOpen }
+                AnimatedVisibility(doorOpen) {
+                    Column {
+                        Spacer(Modifier.height(6.dp))
+                        DoorPicker(vm, Modifier.fillMaxWidth().height(150.dp))
+                        PickerCaption()
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+            }
             canvasArea(Modifier.fillMaxWidth().weight(1f))
         }
     }
@@ -354,6 +384,32 @@ fun WriteScreen(vm: AppViewModel, wide: Boolean) {
             },
             dismissButton = { TextButton(onClick = { showSealDialog = false }) { Text("取消") } },
         )
+    }
+}
+
+/** 手机上的选纸：一行四个，点哪张写哪张；右边的门可以展开门景再选。 */
+@Composable
+private fun TargetBar(vm: AppViewModel, doorOpen: Boolean, onDoor: () -> Unit) {
+    val w = vm.write
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        listOf(WriteTarget.UPPER, WriteTarget.LOWER, WriteTarget.HORIZONTAL, WriteTarget.FU).forEach { t ->
+            val sel = w.target == t
+            Text(
+                t.label, fontFamily = calligraphy(), fontSize = 16.sp,
+                color = if (sel) Color.White else MaterialTheme.colorScheme.onSurface,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
+                    .background(if (sel) Hue.Cinnabar else MaterialTheme.colorScheme.surfaceContainer)
+                    .border(1.dp, Hue.Gold.copy(alpha = if (sel) 0f else 0.45f), RoundedCornerShape(12.dp))
+                    .clickable { w.select(t) }.padding(vertical = 9.dp),
+            )
+        }
+        Box(
+            Modifier.size(42.dp).clip(RoundedCornerShape(12.dp))
+                .background(if (doorOpen) Hue.Cinnabar.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceContainer)
+                .border(1.dp, Hue.Gold.copy(alpha = 0.45f), RoundedCornerShape(12.dp)).clickable(onClick = onDoor),
+            contentAlignment = Alignment.Center,
+        ) { Icon(Icons.Outlined.DoorFront, if (doorOpen) "收起门景" else "在门上看", tint = Hue.Cinnabar) }
     }
 }
 
@@ -552,6 +608,10 @@ private fun InkPanel(
     onSave: () -> Unit,
     onToDoor: () -> Unit,
     onSaveWork: () -> Unit,
+    demoPlaying: Boolean,
+    onDemo: () -> Unit,
+    onTrace: () -> Unit,
+    onLearn: () -> Unit,
     modifier: Modifier,
 ) {
     val w = vm.write
@@ -583,6 +643,14 @@ private fun InkPanel(
                 IconButton(onClick = { w.panelOpen = !open }) {
                     Icon(if (open) Icons.Outlined.ExpandMore else Icons.Outlined.ExpandLess, if (open) "收起墨宝" else "展开墨宝")
                 }
+            }
+            // 常用的几件事，一直在拇指够得着的地方
+            Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                QuickTool(if (demoPlaying) Icons.Outlined.Stop else Icons.Outlined.PlayArrow, if (demoPlaying) "停止示范" else "运笔示范", demoPlaying, onDemo)
+                QuickTool(Icons.Outlined.Gesture, "描红", w.traceMode == TraceMode.STROKES, onTrace)
+                QuickTool(Icons.Outlined.School, "教我写", false, onLearn)
+                QuickTool(null, "钤印", false, onSeal)
+                QuickTool(Icons.Outlined.CollectionsBookmark, "存作品", false, onSaveWork)
             }
             AnimatedVisibility(open, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
                 Column(
@@ -637,9 +705,7 @@ private fun InkPanel(
                     }
                     HorizontalDivider(color = Hue.Gold.copy(alpha = 0.3f))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        ActionChip("钤印", null, onSeal)
                         ActionChip("贴到门上", Icons.Outlined.DoorFront, onToDoor)
-                        ActionChip("存入作品集", Icons.Outlined.CollectionsBookmark, onSaveWork)
                         ActionChip("存这张到相册", Icons.Outlined.Download, onSave)
                         ActionChip("清空这张", Icons.Outlined.DeleteSweep, onClear)
                     }
@@ -647,6 +713,22 @@ private fun InkPanel(
                 }
             }
         }
+    }
+}
+
+/** 底部工具条上的一个按钮：图标在上、字在下，整块 56dp 高，好按。 */
+@Composable
+private fun QuickTool(icon: androidx.compose.ui.graphics.vector.ImageVector?, label: String, on: Boolean, onClick: () -> Unit) {
+    Column(
+        Modifier.widthIn(min = 56.dp).clip(RoundedCornerShape(12.dp))
+            .background(if (on) Hue.Cinnabar.copy(alpha = 0.14f) else Color.Transparent)
+            .clickable(onClick = onClick).padding(horizontal = 6.dp, vertical = 5.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        if (icon != null) Icon(icon, null, Modifier.size(22.dp), tint = if (on) Hue.Cinnabar else MaterialTheme.colorScheme.onSurface)
+        else Seal("印", 22.dp)
+        Spacer(Modifier.height(2.dp))
+        Text(label, fontSize = 12.sp, color = if (on) Hue.Cinnabar else MaterialTheme.colorScheme.onSurface, maxLines = 1)
     }
 }
 

@@ -12,6 +12,8 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
@@ -183,6 +185,67 @@ class ScreensTest {
             demoShot("heng-${if (whole) "whole" else "single"}", 2600)
         }
     }
+
+    /** 主要界面走一遍：灵感、创作、挥毫（常态、展开门景、专心写）、作品、跟我学写，各截一张。 */
+    private fun uiTour(prefix: String) {
+        val vm = vm()
+        rule.runOnUiThread { vm.useCouplet(PresetCouplets.all.first(), Tab.WRITE) }
+        waitStrokes(vm)
+        rule.waitForIdle()
+        shot("$prefix-write")
+        // 手机上的门景按钮（平板左边一直有门景）
+        rule.onAllNodesWithContentDescription("在门上看").fetchSemanticsNodes().takeIf { it.isNotEmpty() }?.let {
+            rule.onNodeWithContentDescription("在门上看").performClick()
+            rule.waitForIdle()
+            shot("$prefix-write-door")
+            rule.onNodeWithContentDescription("收起门景").performClick()
+        }
+        rule.onNodeWithContentDescription("专心写（收起导航和选纸）").performClick()
+        rule.waitForIdle()
+        shot("$prefix-write-focus")
+        rule.runOnUiThread { vm.write.panelOpen = true }
+        rule.waitForIdle()
+        shot("$prefix-write-focus-panel")
+        rule.runOnUiThread { vm.write.panelOpen = false; vm.focusWrite = false }
+        for (t in listOf(Tab.INSPIRE, Tab.CREATE, Tab.WORKS, Tab.SETTINGS)) {
+            rule.runOnUiThread { vm.tab = t }
+            rule.waitForIdle()
+            shot("$prefix-${t.name.lowercase()}")
+        }
+    }
+
+    /** 应用图标：自适应图标按大、小两种尺寸画出来，看小尺寸还认不认得出。 */
+    @Test
+    fun launcherIcon() {
+        val ctx = rule.activity
+        val out = android.graphics.Bitmap.createBitmap(560, 200, android.graphics.Bitmap.Config.ARGB_8888)
+        val c = android.graphics.Canvas(out)
+        c.drawColor(android.graphics.Color.rgb(0xE8, 0xE8, 0xE8))
+        var x = 4
+        for (size in listOf(192, 96, 48)) {
+            val d = androidx.core.content.ContextCompat.getDrawable(ctx, R.mipmap.ic_launcher)!!
+            d.setBounds(x, 4, x + size, 4 + size)
+            d.draw(c)
+            x += size + 12
+        }
+        val mono = androidx.core.content.ContextCompat.getDrawable(ctx, R.drawable.ic_launcher_monochrome)!!
+        val p = android.graphics.Paint().apply { color = android.graphics.Color.DKGRAY }
+        c.drawCircle(x + 36f, 40f, 36f, p)
+        mono.setBounds(x - 18, -14, x + 90, 94)
+        mono.draw(c)
+        Shots.save("icon", out)
+    }
+
+    @Test
+    fun uiPhone() = uiTour("ui-phone")
+
+    @Test
+    @Config(qualifiers = "w800dp-h360dp-land-xhdpi")
+    fun uiPhoneLandscape() = uiTour("ui-phoneland")
+
+    @Test
+    @Config(qualifiers = "w800dp-h1280dp-port-mdpi")
+    fun uiTabletPortrait() = uiTour("ui-tabletport")
 
     @Test
     @Config(qualifiers = "w1280dp-h800dp-land-mdpi")

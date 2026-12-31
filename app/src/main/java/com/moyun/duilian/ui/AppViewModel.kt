@@ -83,6 +83,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // 跟我学写：learnChar 为从挥毫页带过来的字（定位到「写自己的对联」那一课）
     var learnOpen by mutableStateOf(false)
+
+    /** 挥毫的专心写：收起导航和选纸，整块屏幕留给纸。 */
+    var focusWrite by mutableStateOf(false)
     var learnChar by mutableStateOf<Char?>(null)
 
     fun openLearn(c: Char? = null) {

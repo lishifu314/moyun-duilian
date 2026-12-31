@@ -157,7 +157,7 @@ fun AboutScreen(vm: AppViewModel, onBack: () -> Unit) {
                             }
                         }
                         Text(
-                            "以上字体均以 SIL Open Font License 1.1 授权，可免费商用与分发。笔顺数据来自 hanzi-writer-data（Arphic Public License，许可证见 assets/strokes）。预设名联均为古人作品或民间流传的公有领域联句。",
+                            "以上字体均以 SIL Open Font License 1.1 授权，可免费商用与分发。笔顺数据来自 hanzi-writer-data（Arphic Public License，许可证见 assets/strokes）。预设名联均为古人作品或民间流传的公有领域联句。应用图标的「联」字取自马善政楷书字形。运笔讲解参考永字八法、欧阳询《八诀》（据《历代书法论文选》）和欧、颜、柳三家楷书的常见讲法；示范字形是文鼎 PL 楷体，不是名家碑帖原字。",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }

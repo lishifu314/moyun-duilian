@@ -68,7 +68,7 @@ fun AppRoot(vm: AppViewModel = viewModel()) {
             if (wide) {
                 Scaffold(containerColor = Color.Transparent, snackbarHost = { SnackbarHost(snackbar) }) { pad ->
                     Row(Modifier.padding(pad).fillMaxSize()) {
-                        NavigationRail(containerColor = Color.Transparent, modifier = Modifier.fillMaxHeight()) {
+                        if (!(vm.tab == Tab.WRITE && vm.focusWrite)) NavigationRail(containerColor = Color.Transparent, modifier = Modifier.fillMaxHeight()) {
                             Spacer(Modifier.height(12.dp))
                             Seal("墨韵", 44.dp)
                             Spacer(Modifier.height(24.dp))
@@ -94,7 +94,7 @@ fun AppRoot(vm: AppViewModel = viewModel()) {
                     containerColor = Color.Transparent,
                     snackbarHost = { SnackbarHost(snackbar) },
                     bottomBar = {
-                        NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+                        if (!(vm.tab == Tab.WRITE && vm.focusWrite)) NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
                             Tab.entries.forEach { t ->
                                 NavigationBarItem(
                                     selected = vm.tab == t,

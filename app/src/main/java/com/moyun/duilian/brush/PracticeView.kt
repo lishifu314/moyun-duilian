@@ -294,8 +294,11 @@ class PracticeView(context: Context) : View(context) {
         val at = YunbiPainter.at(plan, elapsed)
         if (at != null && !at.done) YunbiPainter.drawBrush(canvas, at, t.rMax)
         canvas.restore()
-        if (at != null) drawCaption(canvas, i, t.kinds[i], if (at.done) Stage.SHOU else at.stage)
-        drawMeter(canvas, plan, elapsed)
+        // 字幕和提按曲线放在这一笔的另一侧，不挡住正在写的地方
+        val my = t.medians[i].let { m -> if (m.isEmpty()) 512f else m.sumOf { it.y.toDouble() }.toFloat() / m.size }
+        val top = my > 512f
+        val capBottom = if (at != null) drawCaption(canvas, i, t.kinds[i], if (at.done) Stage.SHOU else at.stage, top) else oy
+        drawMeter(canvas, plan, elapsed, if (top) capBottom else null)
 
         val total = t.duration(i)
         when {
@@ -306,7 +309,7 @@ class PracticeView(context: Context) : View(context) {
     }
 
     /** 上方字幕：第几笔、哪种笔画（永字八法名）、哪一段、什么笔法，下一行是要领。 */
-    private fun drawCaption(c: Canvas, index: Int, kind: Bihua, stage: Stage) {
+    private fun drawCaption(c: Canvas, index: Int, kind: Bihua, stage: Stage, atTop: Boolean): Float {
         val dp = resources.displayMetrics.density
         val title = YunbiPainter.caption(index, kind, stage)
         val tip = kind.tip(stage)
@@ -314,24 +317,28 @@ class PracticeView(context: Context) : View(context) {
         val lineH = capPaint.textSize * 1.35f
         val lines = listOf(title) + wrap(tip, capPaint, cell - 24f * dp)
         val h = lineH * lines.size + 10f * dp
+        // 在下方时让出提按曲线的位置
+        val y0 = if (atTop) oy + 6f * dp else oy + cell - 6f * dp - h - cell * 0.1f - 30f * dp
         boxPaint.color = Color.argb(205, 0x23, 0x1C, 0x18)
-        c.drawRoundRect(ox + 6f * dp, oy + 6f * dp, ox + cell - 6f * dp, oy + 6f * dp + h, 10f * dp, 10f * dp, boxPaint)
+        c.drawRoundRect(ox + 6f * dp, y0, ox + cell - 6f * dp, y0 + h, 10f * dp, 10f * dp, boxPaint)
         for ((n, l) in lines.withIndex()) {
             capPaint.color = if (n == 0) Color.rgb(0xF2, 0xC9, 0x7A) else Color.argb(240, 0xFF, 0xF6, 0xE8)
             capPaint.isFakeBoldText = n == 0
-            c.drawText(l, ox + cell / 2f, oy + 6f * dp + 5f * dp + lineH * (n + 0.78f), capPaint)
+            c.drawText(l, ox + cell / 2f, y0 + 5f * dp + lineH * (n + 0.78f), capPaint)
         }
+        return y0 + h
     }
 
     /** 下方：按下深浅随时间的曲线，竖线是现在。 */
-    private fun drawMeter(c: Canvas, plan: List<com.moyun.duilian.core.YSample>, t: Float) {
+    private fun drawMeter(c: Canvas, plan: List<com.moyun.duilian.core.YSample>, t: Float, belowY: Float?) {
         if (plan.size < 2) return
         val dp = resources.displayMetrics.density
         val total = plan.last().t
         val w = cell * 0.62f
         val h = cell * 0.1f
         val x0 = ox + (cell - w) / 2f
-        val y1 = oy + cell - 10f * dp
+        // 这一笔在下半格时，曲线跟着字幕放到上面；否则放在最下面
+        val y1 = if (belowY != null) belowY + 26f * dp + h else oy + cell - 10f * dp
         val y0 = y1 - h
         boxPaint.color = Color.argb(190, 0x23, 0x1C, 0x18)
         c.drawRoundRect(x0 - 10f * dp, y0 - 18f * dp, x0 + w + 10f * dp, y1 + 4f * dp, 8f * dp, 8f * dp, boxPaint)
