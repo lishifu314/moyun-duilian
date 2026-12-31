@@ -32,6 +32,8 @@ class WriteState {
     var inkTone by mutableStateOf(InkTone.THICK)
     var brushSize by mutableStateOf(1f)
     var inkStrength by mutableStateOf(1f)
+    /** 落笔和顿笔时轻轻震一下（也遵从系统的触感反馈开关）。 */
+    var haptics by mutableStateOf(true)
     var paper by mutableStateOf(PaperStyle.SAJIN)
     var grid by mutableStateOf(GridStyle.MI)
     var traceMode by mutableStateOf(TraceMode.FONT)

@@ -222,14 +222,14 @@ class Sheet(val target: WriteTarget) {
         out.writeInt(records.size)
         for (r in records) when (r) {
             is StrokeRecord -> {
-                out.writeByte(3)
+                out.writeByte(4)
                 out.writeFloat(r.size); out.writeFloat(r.strength)
                 out.writeByte(r.brush.ordinal); out.writeByte(r.ink.ordinal)
                 out.writeFloat(r.inkAtStart); out.writeInt(r.seed); out.writeFloat(r.scale); out.writeBoolean(r.bleed)
                 out.writeInt(r.points.size)
                 val t0 = r.points.firstOrNull()?.t ?: 0L
                 for (p in r.points) {
-                    out.writeFloat(p.x); out.writeFloat(p.y); out.writeInt((p.t - t0).toInt()); out.writeFloat(p.pressure)
+                    out.writeFloat(p.x); out.writeFloat(p.y); out.writeInt((p.t - t0).toInt()); out.writeFloat(p.pressure); out.writeFloat(p.contact)
                 }
             }
             is SealRecord -> {
@@ -245,16 +245,16 @@ class Sheet(val target: WriteTarget) {
         val n = input.readInt()
         repeat(n) {
             when (val kind = input.readByte().toInt()) {
-                1, 3 -> {
-                    // 3：带笔锋粗细与墨色浓淡的新格式；1：旧格式，按标准粗细
-                    val size = if (kind == 3) input.readFloat() else 1f
-                    val strength = if (kind == 3) input.readFloat() else 1f
+                1, 3, 4 -> {
+                    // 4：每点多存手指接触面积；3：带笔锋粗细与墨色浓淡；1：旧格式，按标准粗细
+                    val size = if (kind >= 3) input.readFloat() else 1f
+                    val strength = if (kind >= 3) input.readFloat() else 1f
                     val brush = BrushType.entries[input.readByte().toInt()]
                     val ink = InkTone.entries[input.readByte().toInt()]
                     val inkStart = input.readFloat(); val seed = input.readInt(); val scale = input.readFloat(); val bleed = input.readBoolean()
                     val m = input.readInt()
                     val pts = ArrayList<InkPoint>(m)
-                    repeat(m) { pts += InkPoint(input.readFloat(), input.readFloat(), input.readInt().toLong(), input.readFloat()) }
+                    repeat(m) { pts += InkPoint(input.readFloat(), input.readFloat(), input.readInt().toLong(), input.readFloat(), if (kind == 4) input.readFloat() else 0f) }
                     val r = StrokeRecord(pts, brush, ink, inkStart, seed, scale, bleed, size, strength)
                     records += r
                     drawToTiles(r, tf)
@@ -278,7 +278,7 @@ object Replay {
                 c.save()
                 c.scale(s / r.scale, s / r.scale)
                 val b = StrokeBuilder(c, r.brush, r.ink, r.scale / CELL_REF, r.inkAtStart, r.seed, r.bleed, r.size, r.strength)
-                for (p in r.points) b.add(InkPoint(p.x * r.scale, p.y * r.scale, p.t, p.pressure))
+                for (p in r.points) b.add(InkPoint(p.x * r.scale, p.y * r.scale, p.t, p.pressure, p.contact))
                 b.finish()
                 c.restore()
             }

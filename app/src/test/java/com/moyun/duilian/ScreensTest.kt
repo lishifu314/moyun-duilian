@@ -18,6 +18,7 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.printToString
 import androidx.lifecycle.ViewModelProvider
 import com.moyun.duilian.brush.PracticeView
+import com.moyun.duilian.brush.WriteTarget
 import com.moyun.duilian.core.PresetCouplets
 import com.moyun.duilian.ui.AppViewModel
 import com.moyun.duilian.ui.Tab
@@ -100,22 +101,91 @@ class ScreensTest {
         println("挥毫页笔顺加载用时 ${System.currentTimeMillis() - t0}ms：loading=${vm.write.strokeLoading} error=${vm.write.strokeError} data=${vm.write.strokeData.size}")
         assertTrue("笔顺没有加载", ok)
         // 平板默认整条模式，也要看得到笔顺、描红和教我写
-        rule.onNodeWithText("笔顺").assertExists()
+        rule.onNodeWithText("运笔示范").assertExists()
         rule.onNodeWithText("描红").assertExists()
         rule.onNodeWithText("教我写").assertExists()
         rule.onNodeWithText("描红").performClick()
         shot("write-tablet-trace")
-        rule.onNodeWithText("笔顺").performClick()
+        rule.onNodeWithText("运笔示范").performClick()
         org.robolectric.shadows.ShadowLooper.idleMainLooper(1500, java.util.concurrent.TimeUnit.MILLISECONDS)
         shot("write-tablet-demo")
     }
+
+    private fun waitStrokes(vm: AppViewModel) {
+        val t0 = System.currentTimeMillis()
+        while (System.currentTimeMillis() - t0 < 40000) {
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+            rule.mainClock.advanceTimeBy(100)
+            if (vm.write.strokeData.isNotEmpty() && !vm.write.strokeLoading) return
+            Thread.sleep(50)
+        }
+        error("笔顺没有加载")
+    }
+
+    private fun canvasView(v: View): com.moyun.duilian.brush.BrushCanvasView? {
+        if (v is com.moyun.duilian.brush.BrushCanvasView) return v
+        if (v is ViewGroup) for (i in 0 until v.childCount) canvasView(v.getChildAt(i))?.let { return it }
+        return null
+    }
+
+    /** 挥毫页的运笔示范：整条/逐字、墨宝展开/收起、五言/七言、横批，各截一张图看示范和格子对得上。 */
+    private fun demoMatrix(prefix: String) {
+        val vm = vm()
+        rule.runOnUiThread {
+            vm.useCouplet(com.moyun.duilian.core.Couplet("春风送暖入", "瑞雪迎新来", "万象更新"), Tab.WRITE)
+        }
+        waitStrokes(vm)
+        var fake = 0L
+        val cv = rule.runOnUiThread { canvasView(rule.activity.window.decorView)!! }
+        rule.runOnUiThread { cv.clock = { fake } }
+        fun demoShot(name: String, at: Long) {
+            fake = 0L
+            rule.onNodeWithText("运笔示范").performClick()
+            rule.waitForIdle()
+            fake = at
+            rule.runOnUiThread { cv.invalidate() }
+            shot("$prefix-$name")
+            rule.runOnUiThread { cv.stopDemo() }
+            rule.waitForIdle()
+        }
+        for (five in listOf(true, false)) {
+            if (!five) rule.runOnUiThread {
+                vm.useCouplet(com.moyun.duilian.core.Couplet("天增岁月人增寿", "春满乾坤福满门", "四季平安"), Tab.WRITE)
+            }
+            rule.waitForIdle()
+            val n = if (five) "5" else "7"
+            for (whole in listOf(true, false)) for (open in listOf(false, true)) {
+                rule.runOnUiThread {
+                    vm.write.select(WriteTarget.UPPER)
+                    vm.write.wholeView = whole
+                    vm.write.panelOpen = open
+                }
+                rule.waitForIdle()
+                demoShot("$n-${if (whole) "whole" else "single"}-${if (open) "open" else "closed"}", 2600)
+            }
+        }
+        rule.runOnUiThread { vm.write.select(WriteTarget.HORIZONTAL); vm.write.panelOpen = false }
+        rule.waitForIdle()
+        for (whole in listOf(true, false)) {
+            rule.runOnUiThread { vm.write.wholeView = whole }
+            rule.waitForIdle()
+            demoShot("heng-${if (whole) "whole" else "single"}", 2600)
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-land-mdpi")
+    fun writeDemoAlignedTablet() = demoMatrix("align-tablet")
+
+    @Test
+    fun writeDemoAlignedPhone() = demoMatrix("align-phone")
 
     @Test
     fun learnGuidesStrokeByStroke() {
         val vm = vm()
         rule.runOnUiThread { vm.openLearn() }
         rule.onNodeWithText("跟我学写").assertExists()
-        rule.onNodeWithText("1·握笔与下笔").assertExists()
+        rule.onNodeWithText("1·运笔三步").assertExists()
         // 第二课第一个字「十」
         rule.onNodeWithText("2·横与竖").performClick()
         rule.waitForIdle()
@@ -156,6 +226,72 @@ class ScreensTest {
         rule.waitForIdle()
         assertTrue(pv.step == 2)
         shot("learn-done")
+    }
+
+    /** 永、福、春：从第一笔照着中线写到最后一笔，每一笔都要能往下走，最后整字写完。 */
+    @Test
+    fun learnWritesWholeCharacters() {
+        val vm = vm()
+        rule.runOnUiThread { vm.openLearn('永') }
+        rule.waitForIdle()
+        val pv = rule.runOnUiThread { find(rule.activity.window.decorView) }
+        runCatching { rule.waitUntil(8000) { pv.data != null } }
+        rule.waitForIdle()
+        val ctx = rule.activity
+        val all = com.moyun.duilian.brush.StrokeOrder.load(ctx, "永福春".toSet())
+        var fake = 0L
+        for (ch in "永福春") {
+            val d = all.getValue(ch)
+            var done = false
+            val notes = ArrayList<String>()
+            rule.runOnUiThread {
+                pv.clock = null
+                pv.setChar(ch, d)
+                pv.listener = object : PracticeView.Listener {
+                    override fun onStep(index: Int, total: Int, kind: com.moyun.duilian.core.Bihua) {}
+                    override fun onFeedback(text: String, good: Boolean) { notes += (if (good) "  位置✓ " else "  位置↺ ") + text }
+                    override fun onTechnique(kind: com.moyun.duilian.core.Bihua, notes2: List<com.moyun.duilian.core.Note>) {
+                        notes += "  ${kind.label}：" + notes2.joinToString("；") { (if (it.ok) "✓" else "↺") + it.stage.label }
+                    }
+                    override fun onCharDone(goodStrokes: Int, total: Int) { done = true }
+                }
+            }
+            for (i in 0 until d.count) {
+                val m = d.medians[i]
+                rule.runOnUiThread {
+                    var t = 10_000L * (i + 1)
+                    pv.beginStroke()
+                    // 起笔停一下（顿笔），再沿中线走，收笔再停一下
+                    repeat(8) { pv.add(pv.toViewX(m[0].x), pv.toViewY(m[0].y), t, -1f); t += 16 }
+                    for (k in 1 until m.size) {
+                        val a = m[k - 1]; val b = m[k]
+                        for (j in 1..6) {
+                            val f = j / 6f
+                            t += 10
+                            pv.add(pv.toViewX(a.x + (b.x - a.x) * f), pv.toViewY(a.y + (b.y - a.y) * f), t, -1f)
+                        }
+                    }
+                    val e = m.last()
+                    repeat(8) { pv.add(pv.toViewX(e.x), pv.toViewY(e.y), t, -1f); t += 16 }
+                    pv.endStroke()
+                }
+                assertTrue("「$ch」第${i + 1}笔照着中线写，应该能往下走（现在停在第${pv.step + 1}笔）", pv.step == i + 1)
+            }
+            println("「$ch」逐笔写完：\n" + notes.joinToString("\n"))
+            assertTrue("「$ch」写完应提示整字完成", done)
+        }
+        // 运笔示范：「永」第二笔（横折钩）写到一半时的样子
+        rule.runOnUiThread {
+            pv.setChar('永', all.getValue('永'))
+            pv.clock = { fake }
+            fake = 0L
+            pv.playAll()
+            fake = 1500L
+            pv.invalidate()
+        }
+        shot("learn-demo-mid")
+        rule.runOnUiThread { fake = 4200L; pv.invalidate() }
+        shot("learn-demo-late")
     }
 
     private fun find(v: View): PracticeView {

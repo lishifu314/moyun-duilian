@@ -56,7 +56,14 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.moyun.duilian.brush.PracticeView
 import com.moyun.duilian.brush.StrokeData
-import com.moyun.duilian.brush.StrokeKind
+import com.moyun.duilian.core.Bihua
+import com.moyun.duilian.core.Note
+import com.moyun.duilian.core.Stage
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material.icons.outlined.AutoStories
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import com.moyun.duilian.brush.StrokeOrder
 import com.moyun.duilian.fonts.CalligraphyFont
 import com.moyun.duilian.ui.theme.Hue
@@ -69,10 +76,12 @@ data class Lesson(val title: String, val intro: String, val chars: String)
 object Lessons {
     val basics = listOf(
         Lesson(
-            "握笔与下笔",
-            "在屏幕上用手指或手写笔都行：按得越久、越重，笔肚铺得越开，笔画越粗；走得快、抬得轻就变细。" +
-                "真毛笔讲究「指实掌虚」、笔杆竖直、用笔尖写，这里的笔也是笔尖先着纸、笔肚跟在后面，所以起笔先轻后重，收笔慢慢提起来。" +
-                "每个字先点「看一遍」，再照着红色那一笔写，从红色圆点起笔，沿着箭头走。",
+            "运笔三步",
+            "毛笔字的每一笔都分三段：起笔、行笔、收笔。起笔要「入锋」：横、竖多用藏锋，笔尖先往反方向逆入，再折回来一顿；" +
+                "点、捺多用露锋，笔尖顺势轻轻落下。行笔讲「中锋」和「提按」：笔杆竖直，笔尖走在笔画中间，按下去笔画粗，提起来笔画细，" +
+                "一笔里有轻有重、有快有慢。收笔要「收锋」：横、竖到头顿一下再回锋，撇、提、悬针边走边提，把锋送出去成尖。\n" +
+                "屏幕上的笔也是这样：手写笔按得越重越粗，笔身放斜会更粗（侧锋）；用手指时，停住不动笔会慢慢压开，走得快就变细。" +
+                "每一笔先看示范：上方字幕写着这一段怎么用笔，下方曲线是按下的深浅。",
             "一二三",
         ),
         Lesson("横与竖", "横要平中带一点向右上斜，竖要直。两笔都是先向反方向轻轻一顶再落笔（藏锋），收笔停一停再收回。", "十王土干"),
@@ -84,6 +93,7 @@ object Lessons {
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LearnScreen(vm: AppViewModel, onClose: () -> Unit) {
     BackHandler(onBack = onClose)
@@ -114,6 +124,13 @@ fun LearnScreen(vm: AppViewModel, onClose: () -> Unit) {
 
     var stepText by remember { mutableStateOf("") }
     var feedback by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+    var kind by remember { mutableStateOf<Bihua?>(null) }
+    var stage by remember { mutableStateOf<Stage?>(null) }
+    var technique by remember { mutableStateOf<Pair<Bihua, List<Note>>?>(null) }
+    var charDone by remember { mutableStateOf(false) }
+    var autoDemo by rememberSaveable { mutableStateOf(true) }
+    val setKind: (Bihua) -> Unit = { kind = it }
+    val setStage: (Stage) -> Unit = { stage = it }
     var view by remember { mutableStateOf<PracticeView?>(null) }
     val tf = remember { CalligraphyFont.typeface(ctx, CalligraphyFont.KAI) }
     val sd = data[ch]
@@ -121,6 +138,9 @@ fun LearnScreen(vm: AppViewModel, onClose: () -> Unit) {
     LaunchedEffect(ch, sd, view) {
         val v = view ?: return@LaunchedEffect
         feedback = null
+        technique = null
+        charDone = false
+        stage = null
         v.setChar(ch, sd)
         if (sd == null) stepText = if (loading) "正在读取笔顺…" else "「$ch」不在笔顺库里，照着范字写"
         else v.playCurrent()
@@ -158,14 +178,21 @@ fun LearnScreen(vm: AppViewModel, onClose: () -> Unit) {
                                     PracticeView(c).also { v ->
                                         v.fallbackTypeface = tf
                                         v.listener = object : PracticeView.Listener {
-                                            override fun onStep(index: Int, total: Int, kind: StrokeKind) {
-                                                stepText = "第 ${index + 1} 笔（共 $total 笔）：${kind.tip}"
+                                            override fun onStep(index: Int, total: Int, kind: Bihua) {
+                                                stepText = "第 ${index + 1} 笔（共 $total 笔）：${kind.label}，永字八法里叫「${kind.fa}」"
+                                                setKind(kind)
+                                                stage = null
+                                                charDone = false
                                             }
                                             override fun onFeedback(text: String, good: Boolean) { feedback = text to good }
+                                            override fun onTechnique(kind: Bihua, notes: List<Note>) { technique = kind to notes }
+                                            override fun onStage(stage: Stage, kind: Bihua) { setStage(stage) }
                                             override fun onCharDone(goodStrokes: Int, total: Int) {
                                                 val ch = v.data?.char ?: ' '
-                                                stepText = if (goodStrokes == total) "「$ch」写完了，每一笔都到位！可以换下一个字。"
-                                                else "「$ch」写完了，$total 笔里 $goodStrokes 笔到位。可以点「从头写」再练一遍。"
+                                                charDone = true
+                                                stage = null
+                                                stepText = if (goodStrokes == total) "「$ch」写完了，每一笔的位置都到位！"
+                                                else "「$ch」写完了，$total 笔里 $goodStrokes 笔位置到位。可以点「从头写」再练一遍。"
                                             }
                                         }
                                         view = v
@@ -176,18 +203,33 @@ fun LearnScreen(vm: AppViewModel, onClose: () -> Unit) {
                                     v.inkTone = vm.write.inkTone.takeIf { it.name != "GOLD" } ?: com.moyun.duilian.brush.InkTone.THICK
                                     v.brushSize = vm.write.brushSize
                                     v.inkStrength = vm.write.inkStrength
+                                    v.hapticsOn = vm.write.haptics
+                                    v.autoDemo = autoDemo
                                 },
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-                            Button(onClick = { view?.playCurrent() }, colors = ButtonDefaults.buttonColors(containerColor = Hue.Cinnabar), enabled = sd != null) {
-                                Icon(Icons.Outlined.PlayArrow, null, Modifier.size(18.dp)); HSpace(4.dp); Text("看一遍")
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(top = 8.dp).fillMaxWidth(),
+                        ) {
+                            if (charDone && charIdx < lesson.chars.lastIndex) {
+                                Button(onClick = { charIdx++ }, colors = ButtonDefaults.buttonColors(containerColor = Hue.Cinnabar)) {
+                                    Text("写下一个字「${lesson.chars[charIdx + 1]}」"); HSpace(4.dp); Icon(Icons.Outlined.ChevronRight, null, Modifier.size(18.dp))
+                                }
+                            } else {
+                                Button(onClick = { view?.playCurrent() }, colors = ButtonDefaults.buttonColors(containerColor = Hue.Cinnabar), enabled = sd != null && !charDone) {
+                                    Icon(Icons.Outlined.PlayArrow, null, Modifier.size(18.dp)); HSpace(4.dp); Text("看这一笔")
+                                }
                             }
-                            OutlinedButton(onClick = { if (view?.undo() == true) feedback = null }) {
+                            OutlinedButton(onClick = { view?.playAll() }, enabled = sd != null) {
+                                Icon(Icons.Outlined.AutoStories, null, Modifier.size(18.dp)); HSpace(4.dp); Text("看整字")
+                            }
+                            OutlinedButton(onClick = { if (view?.undo() == true) { feedback = null; technique = null; charDone = false } }) {
                                 Icon(Icons.AutoMirrored.Outlined.Undo, null, Modifier.size(18.dp)); HSpace(4.dp); Text("重写上一笔")
                             }
-                            OutlinedButton(onClick = { view?.reset(); feedback = null }) {
+                            OutlinedButton(onClick = { view?.reset(); feedback = null; technique = null; charDone = false }) {
                                 Icon(Icons.Outlined.Refresh, null, Modifier.size(18.dp)); HSpace(4.dp); Text("从头写")
                             }
                         }
@@ -228,14 +270,54 @@ fun LearnScreen(vm: AppViewModel, onClose: () -> Unit) {
                                 }
                             }
                         }
+                        technique?.let { (k, list) ->
+                            if (list.isNotEmpty()) PaperCard(Modifier.fillMaxWidth()) {
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text("刚才这一${k.label}的运笔", style = MaterialTheme.typography.labelLarge)
+                                    list.forEach { n ->
+                                        Text(
+                                            (if (n.ok) "✓ " else "↺ ") + n.stage.label + "：" + n.text,
+                                            color = if (n.ok) Color(0xFF2E7D32) else Hue.Cinnabar,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        kind?.takeIf { sd != null && !charDone }?.let { k ->
+                            PaperCard(Modifier.fillMaxWidth()) {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text("运笔要领 · ${k.label}（永字八法「${k.fa}」）", fontFamily = calligraphy(), fontSize = 18.sp)
+                                    Stage.entries.forEach { st ->
+                                        val now = st == stage
+                                        Text(
+                                            "${st.label} · ${k.method(st)}：${k.tip(st)}",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = if (now) Hue.Cinnabar else MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.background(
+                                                if (now) Hue.Cinnabar.copy(alpha = 0.08f) else Color.Transparent, RoundedCornerShape(6.dp),
+                                            ).padding(horizontal = 6.dp, vertical = 3.dp).fillMaxWidth(),
+                                        )
+                                    }
+                                    Text("写的时候，走到哪一段，哪一段就会标红。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
                         PaperCard(Modifier.fillMaxWidth()) {
                             Column {
                                 Text("笔锋粗细与墨色", style = MaterialTheme.typography.labelLarge)
                                 LearnSlider("粗细", vm.write.brushSize, 0.4f..2.2f) { vm.write.brushSize = it }
                                 LearnSlider("浓淡", vm.write.inkStrength, 0.35f..1.1f) { vm.write.inkStrength = it }
                                 Text("和挥毫页共用同一支笔，在这里调好，回去写对联也是这个粗细。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                LearnSwitch("写完一笔，自动示范下一笔", autoDemo) { autoDemo = it }
+                                LearnSwitch("落笔、顿笔轻轻震动", vm.write.haptics) { vm.write.haptics = it }
                             }
                         }
+                        Text(
+                            "笔法讲解依据传统楷书笔法（永字八法：侧、勒、努、趯、策、掠、啄、磔）和常见楷书入门讲法整理；" +
+                                "字形与笔顺来自开源的 Make Me a Hanzi 数据（文鼎 PL 楷体）。示范的提按一半取自字形本身的粗细，一半按典型写法。",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
 
@@ -253,6 +335,14 @@ fun LearnScreen(vm: AppViewModel, onClose: () -> Unit) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun LearnSwitch(label: String, value: Boolean, onChange: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+        Switch(value, onChange, colors = SwitchDefaults.colors(checkedTrackColor = Hue.Cinnabar))
     }
 }
 

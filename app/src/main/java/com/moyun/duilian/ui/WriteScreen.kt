@@ -180,6 +180,7 @@ fun WriteScreen(vm: AppViewModel, wide: Boolean) {
                     v.inkTone = w.inkTone
                     v.brushSize = w.brushSize
                     v.inkStrength = w.inkStrength
+                    v.hapticsOn = w.haptics
                     v.sealText = w.sealText
                     v.sealMode = sealArmed
                     v.bind(w.sheet(), geometry, w.paper, w.grid, w.traceMode, text, traceTf, w.strokeData, focusIdx)
@@ -208,7 +209,7 @@ fun WriteScreen(vm: AppViewModel, wide: Boolean) {
                     }
                     Spacer(Modifier.width(8.dp))
                     // 笔顺：逐字时演示这一个字，整条时一字接一字演示
-                    RoundTool(Icons.Outlined.PlayArrow, if (demoPlaying) "演示中" else "笔顺") {
+                    RoundTool(Icons.Outlined.PlayArrow, if (demoPlaying) "示范中" else "运笔示范") {
                         val cells = if (whole) text.indices.toList() else listOfNotNull(w.focus.takeIf { it in text.indices })
                         val items = cells.mapNotNull { i -> w.strokeData[text[i]]?.let { i to it } }
                         val lacking = cells.map { text[it] }.filter { w.strokeData[it] == null }.distinct()
@@ -221,7 +222,11 @@ fun WriteScreen(vm: AppViewModel, wide: Boolean) {
                             }
                             items.isEmpty() -> hint = "「${lacking.joinToString("")}」不在笔顺库里（库里收了 3774 个常用简体字，繁体和生僻字暂时没有）"
                             else -> {
-                                if (lacking.isNotEmpty()) hint = "「${lacking.joinToString("")}」不在笔顺库里，演示时跳过"
+                                hint = when {
+                                    lacking.isNotEmpty() -> "「${lacking.joinToString("")}」不在笔顺库里，演示时跳过"
+                                    w.traceMode == TraceMode.FONT -> "示范用标准楷书字形，演示的那一格先收起范字；范字是你选的字体，形状会不同，想照示范描就点「描红」"
+                                    else -> null
+                                }
                                 demoPlaying = true
                                 view?.playStrokeOrder(items)
                             }
@@ -590,6 +595,16 @@ private fun InkPanel(
                         BrushType.entries.forEach { b -> BrushChip(b, w.brush == b) { w.brush = b } }
                     }
                     TuneSlider("笔锋粗细", w.brushSize, 0.4f..2.2f, { "×" + "%.1f".format(it) }) { w.brushSize = it }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("落笔、顿笔轻轻震动", fontSize = 13.sp)
+                            Text("手写笔会读压力和倾斜；手指按快慢、停留，支持的手机还读接触面积", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        androidx.compose.material3.Switch(
+                            checked = w.haptics, onCheckedChange = { w.haptics = it },
+                            colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = Hue.Cinnabar),
+                        )
+                    }
                     PanelLabel("墨")
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         InkTone.entries.forEach { t ->

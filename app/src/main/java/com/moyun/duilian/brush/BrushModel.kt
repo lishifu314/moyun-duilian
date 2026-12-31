@@ -21,8 +21,11 @@ enum class GridStyle(val label: String) { NONE("无格"), TIAN("田字格"), MI(
 /** 笔画大小以「一格 = 150 单位」换算，这样不论字格多大，同一支笔写出的比例都一样。 */
 const val CELL_REF = 150f
 
-/** 一个采样点：位置、时间、压力（手指为 -1，表示用速度估算粗细）。 */
-data class InkPoint(val x: Float, val y: Float, val t: Long, val pressure: Float)
+/**
+ * 一个采样点：位置、时间、压力（手指为 -1，表示用速度估算粗细）。
+ * contact 是手指接触面积相对落笔时的倍数，设备不报告时为 0。手写笔的倾斜已经折算进 pressure。
+ */
+data class InkPoint(val x: Float, val y: Float, val t: Long, val pressure: Float, val contact: Float = 0f)
 
 /**
  * 一笔的完整记录。points 以「格」为单位（一格 = 1），scale 是书写时每格的像素数。

@@ -11,8 +11,14 @@ import android.graphics.Path
 import android.graphics.PointF
 import android.graphics.Typeface
 import android.os.SystemClock
+import android.os.Build
 import android.view.MotionEvent
 import android.view.View
+import com.moyun.duilian.core.Bihua
+import com.moyun.duilian.core.Note
+import com.moyun.duilian.core.Stage
+import com.moyun.duilian.core.UserPt
+import com.moyun.duilian.core.Yunbi
 import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.max
@@ -21,16 +27,24 @@ import kotlin.random.Random
 
 /**
  * 「跟我学写」用的单字练习格：米字格里浅浅铺着字形，当前该写的一笔标成朱红，
- * 带起笔圆点、序号和运笔方向箭头。用户用毛笔写完一笔后，和标准中线比较起笔、收笔、
- * 方向和长短，给出一句具体的指点，再提示下一笔。
+ * 带起笔圆点、序号和运笔方向箭头。
+ *
+ * 示范不只是笔顺：一支毛笔按楷书笔法写这一笔，起笔怎么入锋、行笔怎么提按快慢、收笔回锋还是出锋，
+ * 墨迹随按下的深浅变粗变细，上方字幕写着这一段的笔法，下方是按下深浅的曲线。
+ * 用户写完一笔后，先比较位置与走向（偏太多就擦掉重写），再看起笔、行笔、收笔给出运笔指点，
+ * 然后自动示范下一笔，一直教到整个字写完。
  */
 class PracticeView(context: Context) : View(context) {
 
     interface Listener {
-        /** 当前该写第 [index] 笔（从 0 起），共 [total] 笔；[kind] 是这一笔的笔画名。 */
-        fun onStep(index: Int, total: Int, kind: StrokeKind)
-        /** 写完一笔后的指点。good 为 false 时这一笔已擦掉，请重写。 */
+        /** 当前该写第 [index] 笔（从 0 起），共 [total] 笔；[kind] 是这一笔的楷书笔画。 */
+        fun onStep(index: Int, total: Int, kind: Bihua)
+        /** 写完一笔后的指点（位置与走向）。good 为 false 时这一笔已擦掉，请重写。 */
         fun onFeedback(text: String, good: Boolean)
+        /** 写完一笔后的运笔指点：起笔、行笔、收笔各一条。 */
+        fun onTechnique(kind: Bihua, notes: List<Note>) {}
+        /** 正在写的这一笔走到了哪一段（起笔、行笔、收笔），用来跟写提示。 */
+        fun onStage(stage: Stage, kind: Bihua) {}
         /** 整个字写完。 */
         fun onCharDone(goodStrokes: Int, total: Int)
     }
@@ -40,6 +54,20 @@ class PracticeView(context: Context) : View(context) {
     var inkTone: InkTone = InkTone.THICK
     var brushSize: Float = 1f
     var inkStrength: Float = 1f
+
+    /** 写完一笔后自动示范下一笔。 */
+    var autoDemo = true
+    private val haptics = TouchFeel.Haptics(this)
+    var hapticsOn: Boolean
+        get() = haptics.enabled
+        set(v) { haptics.enabled = v }
+    private val contact = TouchFeel.Contact()
+
+    /** 测试用：固定示范的时钟（毫秒）。 */
+    var clock: (() -> Long)? = null
+    private fun now(): Long = clock?.invoke() ?: SystemClock.uptimeMillis()
+
+    private var teach: Teach? = null
 
     var data: StrokeData? = null
         private set
@@ -69,12 +97,17 @@ class PracticeView(context: Context) : View(context) {
     private val numPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD }
     private val fontPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
     private val path = Path()
+    private val fadePaint = Paint().apply { alpha = 50 }
 
     fun setChar(c: Char, d: StrokeData?) {
         fallbackChar = c
         data = d
+        teach = d?.let { Teach.of(it) }
         reset()
     }
+
+    /** 当前这一笔是哪种笔画。 */
+    val currentKind: Bihua? get() = teach?.let { t -> t.kinds.getOrNull(step) }
 
     /** 从头写这个字。 */
     fun reset() {
@@ -101,7 +134,8 @@ class PracticeView(context: Context) : View(context) {
 
     private fun announce() {
         val d = data ?: return
-        if (step < d.count) listener?.onStep(step, d.count, StrokeKind.of(d.medians[step]))
+        val t = teach ?: return
+        if (step < d.count) listener?.onStep(step, d.count, t.kinds[step])
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -143,8 +177,9 @@ class PracticeView(context: Context) : View(context) {
             fontPaint.typeface = fallbackTypeface
             fontPaint.textSize = cell * 0.82f
             fontPaint.color = Color.argb(60, 0xB8, 0x24, 0x1C)
-            val fm = fontPaint.fontMetrics
-            canvas.drawText(fallbackChar.toString(), ox + cell / 2, oy + cell / 2 - (fm.ascent + fm.descent) / 2, fontPaint)
+            val b = android.graphics.Rect()
+            fontPaint.getTextBounds(fallbackChar.toString(), 0, 1, b)
+            canvas.drawText(fallbackChar.toString(), ox + cell / 2, oy + cell / 2 - b.exactCenterY(), fontPaint)
         } else {
             canvas.save()
             canvas.translate(ox, oy)
@@ -160,9 +195,11 @@ class PracticeView(context: Context) : View(context) {
             canvas.restore()
         }
 
-        ink?.let { canvas.drawBitmap(it, 0f, 0f, null) }
+        // 整字示范时，用户自己写的墨淡下去，示范看得清
+        val wholeDemo = demo >= 0 && demoLast > demoFirst
+        ink?.let { canvas.drawBitmap(it, 0f, 0f, if (wholeDemo) fadePaint else null) }
 
-        if (d != null && demo >= 0) drawDemo(canvas, d)
+        if (d != null && demo >= 0) drawDemo(canvas)
     }
 
     private fun drawCurrentGuide(c: Canvas, d: StrokeData, i: Int) {
@@ -197,69 +234,146 @@ class PracticeView(context: Context) : View(context) {
         c.drawText((i + 1).toString(), m[0].x, m[0].y + 18f, numPaint)
     }
 
-    // ---------------------------------------------------------------- 演示这一笔
+    // ---------------------------------------------------------------- 运笔示范
 
-    private var demo = -1
+    /** 正在示范的笔序；-1 表示没在示范。 */
+    var demo = -1
+        private set
+    private var demoFirst = -1
+    private var demoLast = -1
     private var demoStart = 0L
-    private var demoLen = 900L
+    private val capPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
+    private val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val meterPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
 
-    /** 慢慢写一遍当前这一笔给用户看。 */
+    /** 一支毛笔慢慢写一遍当前这一笔：起笔、行笔、收笔，墨迹随提按变化。 */
     fun playCurrent() {
         val d = data ?: return
         if (step >= d.count) return
-        demo = step
-        demoStart = SystemClock.uptimeMillis()
-        val m = d.medians[step]
-        var len = 0f
-        for (k in 1 until m.size) len += hypot(m[k].x - m[k - 1].x, m[k].y - m[k - 1].y)
-        demoLen = (500 + len / 1024f * 1600f).toLong()
+        startDemo(step, step)
+    }
+
+    /** 从第一笔起把整个字示范一遍。 */
+    fun playAll() {
+        val d = data ?: return
+        startDemo(0, d.count - 1)
+    }
+
+    private fun startDemo(from: Int, to: Int) {
+        if (teach == null) return
+        removeCallbacks(autoNext)
+        demo = from
+        demoFirst = from
+        demoLast = to
+        demoStart = now()
         postInvalidateOnAnimation()
     }
 
-    private fun stopDemo() {
+    fun stopDemo() {
         demo = -1
+        removeCallbacks(autoNext)
     }
 
-    private fun drawDemo(canvas: Canvas, d: StrokeData) {
+    private val autoNext = Runnable { if (current == null && demo < 0) playCurrent() }
+
+    private fun drawDemo(canvas: Canvas) {
+        val t = teach ?: return
         val i = demo
-        val f = ((SystemClock.uptimeMillis() - demoStart).toFloat() / demoLen).coerceIn(0f, 1f)
+        if (i !in t.plans.indices) { demo = -1; return }
+        val plan = t.plans[i]
+        val elapsed = (now() - demoStart).toFloat()
         canvas.save()
         canvas.translate(ox, oy)
         val k = cell / 1024f
         canvas.scale(k, k)
-        canvas.save()
-        canvas.clipPath(d.outlines[i])
-        arrowPaint.color = Color.argb(235, 0xB8, 0x24, 0x1C)
-        arrowPaint.strokeWidth = 160f
-        arrowPaint.pathEffect = null
-        val m = d.medians[i]
-        val pts = partial(m, f)
+        // 整字示范时，前面已示范过的笔画保持着墨
+        val inkColor = Color.argb(225, 0x1C, 0x18, 0x15)
+        for (j in demoFirst until i) YunbiPainter.drawInk(canvas, t.plans[j], Float.MAX_VALUE, inkColor)
+        YunbiPainter.drawInk(canvas, plan, elapsed, Color.argb(235, 0xB8, 0x24, 0x1C))
+        val at = YunbiPainter.at(plan, elapsed)
+        if (at != null && !at.done) YunbiPainter.drawBrush(canvas, at)
+        canvas.restore()
+        if (at != null) drawCaption(canvas, i, t.kinds[i], if (at.done) Stage.SHOU else at.stage)
+        drawMeter(canvas, plan, elapsed)
+
+        val total = t.duration(i)
+        when {
+            elapsed < total + 350f -> postInvalidateOnAnimation()
+            i < demoLast -> { demo = i + 1; demoStart = now(); postInvalidateOnAnimation() }
+            else -> postDelayed({ if (demo == i) { demo = -1; invalidate() } }, 500)
+        }
+    }
+
+    /** 上方字幕：第几笔、哪种笔画（永字八法名）、哪一段、什么笔法，下一行是要领。 */
+    private fun drawCaption(c: Canvas, index: Int, kind: Bihua, stage: Stage) {
+        val dp = resources.displayMetrics.density
+        val title = YunbiPainter.caption(index, kind, stage)
+        val tip = kind.tip(stage)
+        capPaint.textSize = max(13f * dp, cell * 0.042f)
+        val lineH = capPaint.textSize * 1.35f
+        val lines = listOf(title) + wrap(tip, capPaint, cell - 24f * dp)
+        val h = lineH * lines.size + 10f * dp
+        boxPaint.color = Color.argb(205, 0x23, 0x1C, 0x18)
+        c.drawRoundRect(ox + 6f * dp, oy + 6f * dp, ox + cell - 6f * dp, oy + 6f * dp + h, 10f * dp, 10f * dp, boxPaint)
+        for ((n, l) in lines.withIndex()) {
+            capPaint.color = if (n == 0) Color.rgb(0xF2, 0xC9, 0x7A) else Color.argb(240, 0xFF, 0xF6, 0xE8)
+            capPaint.isFakeBoldText = n == 0
+            c.drawText(l, ox + cell / 2f, oy + 6f * dp + 5f * dp + lineH * (n + 0.78f), capPaint)
+        }
+    }
+
+    /** 下方：按下深浅随时间的曲线，竖线是现在。 */
+    private fun drawMeter(c: Canvas, plan: List<com.moyun.duilian.core.YSample>, t: Float) {
+        if (plan.size < 2) return
+        val dp = resources.displayMetrics.density
+        val total = plan.last().t
+        val w = cell * 0.62f
+        val h = cell * 0.1f
+        val x0 = ox + (cell - w) / 2f
+        val y1 = oy + cell - 10f * dp
+        val y0 = y1 - h
+        boxPaint.color = Color.argb(190, 0x23, 0x1C, 0x18)
+        c.drawRoundRect(x0 - 10f * dp, y0 - 18f * dp, x0 + w + 10f * dp, y1 + 4f * dp, 8f * dp, 8f * dp, boxPaint)
+        capPaint.textSize = 10.5f * dp
+        capPaint.color = Color.argb(220, 0xFF, 0xF0, 0xD8)
+        capPaint.isFakeBoldText = false
+        c.drawText("按下深浅（上重下轻）", x0 + w / 2f, y0 - 5f * dp, capPaint)
         path.reset()
-        if (pts.isNotEmpty()) {
-            path.moveTo(pts[0].x, pts[0].y)
-            for (p in pts) path.lineTo(p.x, p.y)
-            canvas.drawPath(path, arrowPaint)
+        for ((n, p) in plan.withIndex()) {
+            val x = x0 + w * (p.t / total)
+            val y = y1 - h * p.press
+            if (n == 0) path.moveTo(x, y) else path.lineTo(x, y)
         }
-        canvas.restore()
-        // 笔尖位置
-        pts.lastOrNull()?.let {
-            guidePaint.color = Color.argb(200, 0x1C, 0x18, 0x15)
-            canvas.drawCircle(it.x, it.y, 22f, guidePaint)
+        meterPaint.strokeWidth = 2.5f * dp
+        meterPaint.color = Color.argb(230, 0xE0, 0x5A, 0x48)
+        c.drawPath(path, meterPaint)
+        val cx = x0 + w * (t / total).coerceIn(0f, 1f)
+        meterPaint.strokeWidth = 2f * dp
+        meterPaint.color = Color.argb(240, 0xFF, 0xFF, 0xFF)
+        c.drawLine(cx, y0, cx, y1, meterPaint)
+    }
+
+    private fun wrap(text: String, p: Paint, width: Float): List<String> {
+        val out = ArrayList<String>()
+        var start = 0
+        while (start < text.length) {
+            val n = p.breakText(text, start, text.length, true, width, null).coerceAtLeast(1)
+            out += text.substring(start, start + n)
+            start += n
         }
-        canvas.restore()
-        if (f < 1f) postInvalidateOnAnimation()
-        else {
-            postDelayed({ demo = -1; invalidate() }, 450)
-        }
+        return out
     }
 
     // ---------------------------------------------------------------- 书写
 
     private var current: StrokeBuilder? = null
     private val points = ArrayList<PointF>()
+    private val userPts = ArrayList<UserPt>()
+    private var lastStage: Stage? = null
     private var holdX = 0f
     private var holdY = 0f
     private var holdPr = -1f
+    private var holdContact = 0f
     private var holdT = 0L
 
     private val holdTick = object : Runnable {
@@ -267,36 +381,38 @@ class PracticeView(context: Context) : View(context) {
             val b = current ?: return
             val now = SystemClock.uptimeMillis()
             if (now - holdT >= 24) {
-                b.add(InkPoint(holdX, holdY, now, holdPr))
+                b.add(InkPoint(holdX, holdY, now, holdPr, holdContact))
+                // 按住不动也记下来：起笔、收笔停顿多久，要算进运笔指点里
+                userPts += UserPt((holdX - ox) / cell * 1024f, (holdY - oy) / cell * 1024f, now, b.currentDepth)
+                haptics.depth(b.currentDepth)
                 invalidate()
             }
             postDelayed(this, 16)
         }
     }
 
-    private fun pressureOf(e: MotionEvent, h: Int = -1): Float {
-        if (e.getToolType(0) != MotionEvent.TOOL_TYPE_STYLUS) return -1f
-        return if (h < 0) e.pressure else e.getHistoricalPressure(h)
-    }
-
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                // 不等下一帧合并，触点一到就处理，笔跟手更紧
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) requestUnbufferedDispatch(event)
                 parent?.requestDisallowInterceptTouchEvent(true)
+                contact.begin(event)
                 beginStroke()
-                add(event.x, event.y, event.eventTime, pressureOf(event))
+                haptics.down()
+                add(event.x, event.y, event.eventTime, TouchFeel.pressure(event), contact.ratio(event))
             }
             MotionEvent.ACTION_MOVE -> {
                 if (current == null) return true
                 for (h in 0 until event.historySize) {
-                    add(event.getHistoricalX(h), event.getHistoricalY(h), event.getHistoricalEventTime(h), pressureOf(event, h))
+                    add(event.getHistoricalX(h), event.getHistoricalY(h), event.getHistoricalEventTime(h), TouchFeel.pressure(event, h), contact.ratio(event, h))
                 }
-                add(event.x, event.y, event.eventTime, pressureOf(event))
+                add(event.x, event.y, event.eventTime, TouchFeel.pressure(event), contact.ratio(event))
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 if (current == null) return true
-                add(event.x, event.y, event.eventTime, pressureOf(event))
+                add(event.x, event.y, event.eventTime, TouchFeel.pressure(event), contact.ratio(event))
                 endStroke()
             }
         }
@@ -311,15 +427,30 @@ class PracticeView(context: Context) : View(context) {
         while (history.size > 40) history.removeAt(0).recycle()
         current = StrokeBuilder(inkCanvas, brush, inkTone, cell / CELL_REF, 1f, Random.nextInt(), true, brushSize, inkStrength)
         points.clear()
+        userPts.clear()
+        lastStage = null
         removeCallbacks(holdTick)
         postDelayed(holdTick, 16)
     }
 
-    fun add(x: Float, y: Float, t: Long, pr: Float) {
+    fun add(x: Float, y: Float, t: Long, pr: Float, contactRatio: Float = 0f) {
         val b = current ?: return
-        b.add(InkPoint(x, y, t, pr))
-        points += PointF((x - ox) / cell * 1024f, (y - oy) / cell * 1024f)
-        holdX = x; holdY = y; holdPr = pr; holdT = SystemClock.uptimeMillis()
+        b.add(InkPoint(x, y, t, pr, contactRatio))
+        val ux = (x - ox) / cell * 1024f
+        val uy = (y - oy) / cell * 1024f
+        points += PointF(ux, uy)
+        userPts += UserPt(ux, uy, t, b.currentDepth)
+        haptics.depth(b.currentDepth)
+        holdX = x; holdY = y; holdPr = pr; holdContact = contactRatio; holdT = SystemClock.uptimeMillis()
+        // 跟写提示：走到这一笔的哪一段了
+        val tc = teach
+        if (tc != null && step < tc.medians.size) {
+            val st = Yunbi.stageAt(Yunbi.progress(tc.medians[step], ux, uy))
+            if (st != lastStage) {
+                lastStage = st
+                listener?.onStage(st, tc.kinds[step])
+            }
+        }
         invalidate()
     }
 
@@ -360,8 +491,15 @@ class PracticeView(context: Context) : View(context) {
         }
         if (r.good) goodCount++
         listener?.onFeedback(r.text, true)
+        teach?.let { tc -> listener?.onTechnique(tc.kinds[step], Yunbi.analyze(userPts.toList(), tc.kinds[step])) }
         step++
-        if (step >= d.count) listener?.onCharDone(goodCount, d.count) else announce()
+        if (step >= d.count) {
+            listener?.onCharDone(goodCount, d.count)
+        } else {
+            announce()
+            // 接着示范下一笔，一笔一笔教到写完
+            if (autoDemo) postDelayed(autoNext, 900)
+        }
         invalidate()
     }
 

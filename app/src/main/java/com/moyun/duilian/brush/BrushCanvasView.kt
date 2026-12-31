@@ -115,12 +115,28 @@ class BrushCanvasView(context: Context) : View(context) {
 
     private val sealTypeface: Typeface by lazy { CalligraphyFont.typeface(context, CalligraphyFont.SONG) }
 
-    // ------------------------------------------------------------ 笔顺演示
+    // ------------------------------------------------------------ 笔顺与运笔演示
     private var demo: StrokeData? = null
+    private var demoTeach: Teach? = null
     private var demoStart = 0L
     private var demoDurations = LongArray(0)
     private val demoPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val demoPath = Path()
+    private val capPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
+
+    /** 测试用：固定演示的时钟（毫秒）。 */
+    var clock: (() -> Long)? = null
+    private fun now(): Long = clock?.invoke() ?: SystemClock.uptimeMillis()
+
+    /** 演示的那一格不铺范字：范字是另一套字体，和演示的字形对不上。 */
+    private var hiddenTraceCell = -1
+
+    // ------------------------------------------------------------ 手感
+    private val haptics = TouchFeel.Haptics(this)
+    var hapticsOn: Boolean
+        get() = haptics.enabled
+        set(v) { haptics.enabled = v }
+    private val contact = TouchFeel.Contact()
+    private var holdContact = 0f
 
     init {
         isFocusable = true
@@ -307,7 +323,9 @@ class BrushCanvasView(context: Context) : View(context) {
         drawPaper(c)
         SheetPainter.drawGrid(c, g, ox, oy, s, grid, paper, density, highlight = if (focus >= 0) -1 else -1)
         when (traceMode) {
-            TraceMode.FONT -> SheetPainter.drawTrace(c, g, ox, oy, s, traceText, traceTypeface, paper)
+            TraceMode.FONT -> for (i in 0 until min(g.n, traceText.length)) {
+                if (i != hiddenTraceCell) SheetPainter.drawTraceCell(c, g, ox, oy, s, i, traceText[i], traceTypeface, paper)
+            }
             TraceMode.STROKES -> drawStrokeTrace(c, g)
             TraceMode.NONE -> Unit
         }
@@ -386,10 +404,7 @@ class BrushCanvasView(context: Context) : View(context) {
 
     // ============================================================ 书写
 
-    private fun pressureOf(e: MotionEvent, pos: Int = -1): Float {
-        if (e.getToolType(0) != MotionEvent.TOOL_TYPE_STYLUS) return -1f
-        return if (pos < 0) e.pressure else e.getHistoricalPressure(pos)
-    }
+    private fun pressureOf(e: MotionEvent, pos: Int = -1): Float = TouchFeel.pressure(e, pos)
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -410,6 +425,8 @@ class BrushCanvasView(context: Context) : View(context) {
                 }
                 if (ink <= 0.001f) listener?.onInkEmpty()
                 predictor?.record(event)
+                contact.begin(event)
+                haptics.down()
                 currentSeed = Random.nextInt()
                 currentInkStart = ink
                 currentScale = s
@@ -447,18 +464,19 @@ class BrushCanvasView(context: Context) : View(context) {
         b.canvas = rec
         if (includeHistory) {
             for (h in 0 until e.historySize) {
-                addPoint(b, e.getHistoricalX(h), e.getHistoricalY(h), e.getHistoricalEventTime(h), pressureOf(e, h))
+                addPoint(b, e.getHistoricalX(h), e.getHistoricalY(h), e.getHistoricalEventTime(h), pressureOf(e, h), contact.ratio(e, h))
             }
         }
-        addPoint(b, e.x, e.y, e.eventTime, pressureOf(e))
+        addPoint(b, e.x, e.y, e.eventTime, pressureOf(e), contact.ratio(e))
         picture.endRecording()
         flushPicture(b.dirty)
+        haptics.depth(b.currentDepth)
     }
 
-    private fun addPoint(b: StrokeBuilder, x: Float, y: Float, t: Long, pr: Float) {
-        currentPoints += InkPoint((x - ox) / currentScale, (y - oy) / currentScale, t, pr)
-        b.add(InkPoint(x, y, t, pr))
-        holdX = x; holdY = y; holdPr = pr; holdT = SystemClock.uptimeMillis()
+    private fun addPoint(b: StrokeBuilder, x: Float, y: Float, t: Long, pr: Float, ct: Float = holdContact) {
+        currentPoints += InkPoint((x - ox) / currentScale, (y - oy) / currentScale, t, pr, ct)
+        b.add(InkPoint(x, y, t, pr, ct))
+        holdX = x; holdY = y; holdPr = pr; holdContact = ct; holdT = SystemClock.uptimeMillis()
     }
 
     // 按住不动时系统不一定发移动事件；每帧补一个原地的点（也记进笔画），笔才会慢慢压开、墨慢慢洇出
@@ -477,6 +495,7 @@ class BrushCanvasView(context: Context) : View(context) {
                 addPoint(b, holdX, holdY, now, holdPr)
                 picture.endRecording()
                 flushPicture(b.dirty)
+                haptics.depth(b.currentDepth)
                 ink = b.inkLeft
             }
             postDelayed(this, 16)
@@ -580,66 +599,69 @@ class BrushCanvasView(context: Context) : View(context) {
     private fun startDemo(cell: Int, data: StrokeData) {
         demoCell = cell
         demo = data
-        demoDurations = LongArray(data.count) { i ->
-            val m = data.medians[i]
-            var len = 0f
-            for (k in 1 until m.size) len += hypot(m[k].x - m[k - 1].x, m[k].y - m[k - 1].y)
-            (260 + len / 1024f * 1100f).toLong()
+        val t = Teach.of(data)
+        demoTeach = t
+        demoDurations = LongArray(data.count) { i -> t.duration(i).toLong() }
+        demoStart = now()
+        if (hiddenTraceCell != cell) {
+            hiddenTraceCell = cell
+            viewBgValid = false
         }
-        demoStart = SystemClock.uptimeMillis()
         postInvalidateOnAnimation()
     }
 
     fun stopDemo() {
         demoQueue = emptyList()
+        if (hiddenTraceCell >= 0) {
+            hiddenTraceCell = -1
+            viewBgValid = false
+        }
         if (demo == null) return
         demo = null
+        demoTeach = null
+        listener?.onDemoFinished()
         invalidate()
     }
 
+    /** 演示：毛笔按楷书笔法一笔一笔写，墨迹随提按变粗变细；底部字幕写这一笔、这一段的笔法。 */
     private fun drawDemo(c: Canvas) {
         val d = demo ?: return
+        val tc = demoTeach ?: return
         val g = geometry ?: return
         val cr = g.cell(demoCell.coerceIn(0, g.n - 1))
-        val elapsed = SystemClock.uptimeMillis() - demoStart
+        val elapsed = now() - demoStart
         c.save()
         c.translate(ox + cr.left * s, oy + cr.top * s)
         val k = cr.width() * s / 1024f
         c.scale(k, k)
         val red = paper.red || g.isDiamond
         val doneColor = if (red) Color.argb(235, 0x1C, 0x18, 0x15) else Color.argb(235, 0xB8, 0x24, 0x1C)
-        val guide = if (red) Color.argb(60, 255, 235, 210) else Color.argb(40, 120, 40, 30)
+        val guide = if (red) Color.argb(80, 255, 235, 210) else Color.argb(52, 120, 40, 30)
         demoPaint.style = Paint.Style.FILL
         demoPaint.color = guide
         for (o in d.outlines) c.drawPath(o, demoPaint)
         var t = elapsed
         var finished = true
+        var caption: String? = null
         for (i in 0 until d.count) {
             val dur = demoDurations[i]
             if (t >= dur + GAP) {
-                demoPaint.style = Paint.Style.FILL
-                demoPaint.color = doneColor
-                c.drawPath(d.outlines[i], demoPaint)
+                YunbiPainter.drawInk(c, tc.plans[i], Float.MAX_VALUE, doneColor)
                 t -= dur + GAP
                 continue
             }
             finished = false
             if (t > 0) {
-                val f = (t.toFloat() / dur).coerceIn(0f, 1f)
-                c.save()
-                c.clipPath(d.outlines[i])
-                demoPaint.style = Paint.Style.STROKE
-                demoPaint.strokeWidth = 150f
-                demoPaint.strokeCap = Paint.Cap.ROUND
-                demoPaint.strokeJoin = Paint.Join.ROUND
-                demoPaint.color = doneColor
-                buildPartial(d.medians[i], f)
-                c.drawPath(demoPath, demoPaint)
-                c.restore()
+                YunbiPainter.drawInk(c, tc.plans[i], t.toFloat(), doneColor)
+                YunbiPainter.at(tc.plans[i], t.toFloat())?.let { at ->
+                    if (!at.done) YunbiPainter.drawBrush(c, at)
+                    caption = "「${d.char}」" + YunbiPainter.caption(i, tc.kinds[i], at.stage)
+                }
             }
             break
         }
         c.restore()
+        caption?.let { drawDemoCaption(c, it) }
         if (!finished) {
             postInvalidateOnAnimation()
         } else if (demoQueue.isNotEmpty() && elapsed > totalDemo() + 500) {
@@ -648,6 +670,9 @@ class BrushCanvasView(context: Context) : View(context) {
             startDemo(next.first, next.second)
         } else if (elapsed > totalDemo() + 1400) {
             demo = null
+            demoTeach = null
+            hiddenTraceCell = -1
+            viewBgValid = false
             listener?.onDemoFinished()
             invalidate()
         } else {
@@ -655,27 +680,19 @@ class BrushCanvasView(context: Context) : View(context) {
         }
     }
 
-    private fun totalDemo(): Long = demoDurations.sum() + GAP * demoDurations.size
-
-    private fun buildPartial(m: List<android.graphics.PointF>, f: Float) {
-        demoPath.reset()
-        if (m.isEmpty()) return
-        var total = 0f
-        for (k in 1 until m.size) total += hypot(m[k].x - m[k - 1].x, m[k].y - m[k - 1].y)
-        val target = total * f
-        demoPath.moveTo(m[0].x, m[0].y)
-        var acc = 0f
-        for (k in 1 until m.size) {
-            val seg = hypot(m[k].x - m[k - 1].x, m[k].y - m[k - 1].y)
-            if (acc + seg >= target) {
-                val r = if (seg > 0) (target - acc) / seg else 0f
-                demoPath.lineTo(m[k - 1].x + (m[k].x - m[k - 1].x) * r, m[k - 1].y + (m[k].y - m[k - 1].y) * r)
-                return
-            }
-            demoPath.lineTo(m[k].x, m[k].y)
-            acc += seg
-        }
+    private fun drawDemoCaption(c: Canvas, text: String) {
+        capPaint.textSize = 14f * density
+        val w = capPaint.measureText(text) + 28f * density
+        val cx = (width - insetEnd) / 2f
+        val y = height - insetBottom - 24f * density
+        demoPaint.style = Paint.Style.FILL
+        demoPaint.color = Color.argb(215, 0x23, 0x1C, 0x18)
+        c.drawRoundRect(cx - w / 2f, y - 22f * density, cx + w / 2f, y + 10f * density, 16f * density, 16f * density, demoPaint)
+        capPaint.color = Color.rgb(0xF6, 0xE7, 0xC8)
+        c.drawText(text, cx, y, capPaint)
     }
+
+    private fun totalDemo(): Long = demoDurations.sum() + GAP * demoDurations.size
 
     companion object {
         private const val LIVE_T = 256

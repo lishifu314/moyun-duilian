@@ -98,19 +98,22 @@ object SheetPainter {
         for (i in 0 until minOf(g.n, text.length)) drawTraceCell(c, g, ox, oy, s, i, text[i], tf, style)
     }
 
+    private val bounds = android.graphics.Rect()
+
     /** 一格的范字。 */
     fun drawTraceCell(c: Canvas, g: SheetGeometry, ox: Float, oy: Float, s: Float, i: Int, ch: Char, tf: Typeface, style: PaperStyle) {
         val red = style.red || g.isDiamond
         p.style = Paint.Style.FILL
         p.typeface = tf
-        p.textAlign = Paint.Align.CENTER
+        p.textAlign = Paint.Align.LEFT
         p.color = if (red) Color.argb(64, 255, 232, 200) else Color.argb(50, 40, 30, 20)
         val cr = g.cell(i)
         p.textSize = cr.width() * s * 0.86f
-        val fm = p.fontMetrics
+        // 按字形实际的外框居中：各字体的字身位置不一，用字体度量居中会整体偏上或偏下
+        p.getTextBounds(ch.toString(), 0, 1, bounds)
         val cx = ox + cr.centerX() * s
         val cy = oy + cr.centerY() * s
-        c.drawText(ch.toString(), cx, cy - (fm.ascent + fm.descent) / 2f, p)
+        c.drawText(ch.toString(), cx - bounds.exactCenterX(), cy - bounds.exactCenterY(), p)
     }
 
     /** 毛毡书桌：纸以外的区域。 */

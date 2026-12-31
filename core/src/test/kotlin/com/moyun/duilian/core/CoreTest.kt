@@ -121,4 +121,77 @@ class CoreTest {
         // 繁体字目前没有，说明在这里记下来，界面会提示用范字代替
         println("繁体示例：龍 ${if ('龍' in have) "有" else "无"}，財 ${if ('財' in have) "有" else "无"}，壽 ${if ('壽' in have) "有" else "无"}")
     }
+
+    // ---------------------------------------------------------------- 运笔
+
+    private fun medians(ch: Char): List<List<Pt>> {
+        val f = java.io.File("../app/src/main/assets/strokes/strokes.dat")
+        java.util.zip.GZIPInputStream(f.inputStream()).bufferedReader(Charsets.UTF_8).useLines { lines ->
+            for (line in lines) {
+                if (line.isEmpty() || line[0] != ch) continue
+                return line.split('\t')[2].split(';').map { seg ->
+                    seg.trim().split(' ').map { xy -> val (x, y) = xy.split(','); Pt(x.toFloat(), 900f - y.toFloat()) }
+                }
+            }
+        }
+        error("笔顺库没有「$ch」")
+    }
+
+    /** 永字八法：永字的五笔分别认成点、钩、折（横撇）、短撇、捺。 */
+    @Test
+    fun yongStrokesAreClassified() {
+        val m = medians('永')
+        val kinds = m.indices.map { Yunbi.classify(m[it], m, it) }
+        println("永：" + kinds.joinToString(" ") { it.label })
+        assertEquals(Bihua.DIAN, kinds[0])
+        assertEquals(Bihua.GOU, kinds[1])
+        assertEquals(Bihua.ZHE, kinds[2])
+        assertEquals(Bihua.DUANPIE, kinds[3])
+        assertEquals(Bihua.NA, kinds[4])
+        // 十：一横一竖；中：最后一竖是悬针
+        val shi = medians('十')
+        assertEquals(Bihua.HENG, Yunbi.classify(shi[0], shi, 0))
+        val zhong = medians('中')
+        println("中：" + zhong.indices.joinToString(" ") { Yunbi.classify(zhong[it], zhong, it).label })
+        assertEquals(Bihua.XUANZHEN, Yunbi.classify(zhong.last(), zhong, zhong.lastIndex))
+    }
+
+    /** 示范轨迹按示范的样子写，指点应当全部通过；平平地一拉到底，应当被指出起笔、提按或收笔的问题。 */
+    @Test
+    fun yunbiPlanPassesItsOwnCheckAndFlatStrokeDoesNot() {
+        val chars = "永福春十人小江口"
+        for (ch in chars) {
+            val m = medians(ch)
+            for (i in m.indices) {
+                val kind = Yunbi.classify(m[i], m, i)
+                val plan = Yunbi.plan(m[i], kind)
+                assertTrue("$ch 第${i + 1}笔示范太短", plan.size > 20)
+                assertTrue("$ch 第${i + 1}笔时间要递增", plan.zipWithNext().all { (a, b) -> b.t >= a.t })
+                assertTrue("$ch 第${i + 1}笔要分三段", plan.map { it.stage }.toSet().size == 3)
+                val user = plan.map { UserPt(it.x, it.y, it.t.toLong(), it.press) }
+                val notes = Yunbi.analyze(user, kind)
+                assertEquals(3, notes.size)
+                val bad = notes.filter { !it.ok }
+                assertTrue("$ch 第${i + 1}笔（${kind.label}）按示范写却被指出：${bad.joinToString { it.text }}", bad.isEmpty())
+            }
+        }
+        // 一条匀速、不按不提的横
+        val flat = (0..40).map { k -> UserPt(200f + k * 15f, 500f, k * 12L, 0.6f) }
+        val n = Yunbi.analyze(flat, Bihua.HENG)
+        println("平拉的横：" + n.joinToString(" / ") { (if (it.ok) "✓" else "✗") + it.text })
+        assertTrue(!n[0].ok && !n[2].ok)
+        // 停在原地的撇：收笔没出锋
+        val stuck = (0..40).map { k -> UserPt(600f - k * 10f, 300f + k * 10f, k * 15L, 0.3f + k * 0.015f) }
+        assertTrue(!Yunbi.analyze(stuck, Bihua.PIE)[2].ok)
+    }
+
+    @Test
+    fun progressFollowsTheMedian() {
+        val m = listOf(Pt(100f, 500f), Pt(900f, 500f))
+        assertEquals(0f, Yunbi.progress(m, 80f, 520f), 0.01f)
+        assertEquals(0.5f, Yunbi.progress(m, 500f, 450f), 0.01f)
+        assertEquals(1f, Yunbi.progress(m, 950f, 500f), 0.01f)
+        assertEquals(Stage.QI, Yunbi.stageAt(0.05f))
+        assertEquals(Stage.SHOU, Yunbi.stageAt(0.95f))
+    }
 }

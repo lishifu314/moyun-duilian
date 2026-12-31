@@ -132,6 +132,12 @@ class StrokeBuilder(
     private var tx = 0f
     private var ty = 0f
     private var depth = 0f
+
+    /** 笔头现在按下去多深（0 只碰纸，1 按到笔根），给运笔指点和震动用。 */
+    val currentDepth: Float get() = depth
+
+    /** 手指接触面积相对落笔时的倍数（0 = 设备不报告）。手指压得重，接触面变大，笔也压得深。 */
+    private var contact = 0f
     private var vx = 0f
     private var vy = 0f
     private var lastPr = -1f
@@ -151,7 +157,8 @@ class StrokeBuilder(
             return 0.04f + 0.96f * p.pow(1.15f)
         }
         val vn = speed / max(0.5f, density) // dp/ms
-        return (0.84f - vn * 0.34f * (0.5f + brush.softness)).coerceIn(0.2f, 0.84f)
+        val press = if (contact > 0f) ((contact - 1f) * 0.8f).coerceIn(-0.25f, 0.3f) else 0f
+        return (0.84f - vn * 0.34f * (0.5f + brush.softness) + press).coerceIn(0.2f, 0.96f)
     }
 
     private fun updateDepth(dt: Float, pr: Float, lifting: Boolean) {
@@ -207,6 +214,7 @@ class StrokeBuilder(
 
     fun add(p: InkPoint) {
         val t = if (count == 0) p.t else max(p.t, lastT)
+        contact = p.contact
         if (count == 0) {
             lastX = p.x; lastY = p.y; lastT = t
             prevRawX = p.x; prevRawY = p.y; prevMidX = p.x; prevMidY = p.y
