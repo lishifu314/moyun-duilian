@@ -135,7 +135,7 @@ private fun PenCard(vm: AppViewModel) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("轻按就粗", style = MaterialTheme.typography.bodySmall)
                 Slider(
-                    vm.penCurve, { vm.setPenCurve((it * 20).roundToInt() / 20f) }, valueRange = 0.5f..2f, modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                    vm.penCurve, { vm.changePenCurve((it * 20).roundToInt() / 20f) }, valueRange = 0.5f..2f, modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
                     colors = SliderDefaults.colors(thumbColor = Hue.Cinnabar, activeTrackColor = Hue.Cinnabar),
                 )
                 Text("重按才粗", style = MaterialTheme.typography.bodySmall)
@@ -144,7 +144,7 @@ private fun PenCard(vm: AppViewModel) {
                 "手轻的人往左调，手重的人往右调。调完去挥毫页写一横试试：轻轻一碰应该是细尖，按下去能铺开。",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            SettingSwitch("用笔写字时，手指和手掌碰到屏幕不出墨", vm.rejectFingers) { vm.setRejectFingers(it) }
+            SettingSwitch("用笔写字时，手指和手掌碰到屏幕不出墨", vm.rejectFingers) { vm.changeRejectFingers(it) }
             SettingSwitch("落笔、顿笔轻轻震动", vm.write.haptics) { vm.setHaptics(it) }
         }
     }

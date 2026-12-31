@@ -143,13 +143,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var rejectFingers by mutableStateOf(prefs.getBoolean("pen_reject", true).also { com.moyun.duilian.brush.TouchFeel.rejectFingers = it })
         private set
 
-    fun setPenCurve(v: Float) {
+    fun changePenCurve(v: Float) {
         penCurve = v
         com.moyun.duilian.brush.TouchFeel.curve = v
         prefs.edit().putFloat("pen_curve", v).apply()
     }
 
-    fun setRejectFingers(v: Boolean) {
+    fun changeRejectFingers(v: Boolean) {
         rejectFingers = v
         com.moyun.duilian.brush.TouchFeel.rejectFingers = v
         prefs.edit().putBoolean("pen_reject", v).apply()
