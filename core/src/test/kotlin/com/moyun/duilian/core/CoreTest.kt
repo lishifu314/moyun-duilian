@@ -154,6 +154,16 @@ class CoreTest {
         val zhong = medians('中')
         println("中：" + zhong.indices.joinToString(" ") { Yunbi.classify(zhong[it], zhong, it).label })
         assertEquals(Bihua.XUANZHEN, Yunbi.classify(zhong.last(), zhong, zhong.lastIndex))
+        // 圆转的横折、礻的点、日里的短横
+        assertEquals(Bihua.DIAN, Yunbi.classify(medians('福')[0]))
+        assertEquals(Bihua.ZHE, Yunbi.classify(medians('福')[1]))
+        assertEquals(Bihua.ZHE, Yunbi.classify(medians('春')[6]))
+        assertEquals(Bihua.HENG, Yunbi.classify(medians('春')[7]))
+        assertEquals(Bihua.ZHE, Yunbi.classify(medians('日')[1]))
+        assertEquals(Bihua.ZHE, Yunbi.classify(medians('口')[1]))
+        assertEquals(Bihua.PIE, Yunbi.classify(medians('春')[3]))
+        assertEquals(Bihua.NA, Yunbi.classify(medians('人')[1]))
+        assertEquals(Bihua.GOU, Yunbi.classify(medians('心')[1]))
     }
 
     /** 示范轨迹按示范的样子写，指点应当全部通过；平平地一拉到底，应当被指出起笔、提按或收笔的问题。 */

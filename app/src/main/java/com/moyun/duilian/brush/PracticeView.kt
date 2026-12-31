@@ -200,6 +200,7 @@ class PracticeView(context: Context) : View(context) {
         ink?.let { canvas.drawBitmap(it, 0f, 0f, if (wholeDemo) fadePaint else null) }
 
         if (d != null && demo >= 0) drawDemo(canvas)
+        drawHover(canvas)
     }
 
     private fun drawCurrentGuide(c: Canvas, d: StrokeData, i: Int) {
@@ -374,6 +375,8 @@ class PracticeView(context: Context) : View(context) {
     private var holdY = 0f
     private var holdPr = -1f
     private var holdContact = 0f
+    private var holdLeanX = 0f
+    private var holdLeanY = 0f
     private var holdT = 0L
 
     private val holdTick = object : Runnable {
@@ -381,9 +384,9 @@ class PracticeView(context: Context) : View(context) {
             val b = current ?: return
             val now = SystemClock.uptimeMillis()
             if (now - holdT >= 24) {
-                b.add(InkPoint(holdX, holdY, now, holdPr, holdContact))
+                b.add(InkPoint(holdX, holdY, now, holdPr, holdContact, holdLeanX, holdLeanY))
                 // 按住不动也记下来：起笔、收笔停顿多久，要算进运笔指点里
-                userPts += UserPt((holdX - ox) / cell * 1024f, (holdY - oy) / cell * 1024f, now, b.currentDepth)
+                userPts += UserPt((holdX - ox) / cell * 1024f, (holdY - oy) / cell * 1024f, now, if (holdPr >= 0f) holdPr else b.currentDepth)
                 haptics.depth(b.currentDepth)
                 invalidate()
             }
@@ -394,29 +397,83 @@ class PracticeView(context: Context) : View(context) {
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                // 不等下一帧合并，触点一到就处理，笔跟手更紧
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) requestUnbufferedDispatch(event)
-                parent?.requestDisallowInterceptTouchEvent(true)
-                contact.begin(event)
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                val i = event.actionIndex
+                TouchFeel.observe(event, i)
+                hover.visible = false
+                if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                    // 不等下一帧合并，触点一到就处理，笔跟手更紧
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) requestUnbufferedDispatch(event)
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                }
+                // 手指先碰到，笔随后落下：手指那一笔作废，改用笔写
+                if (current != null && TouchFeel.isStylus(event, i) && event.findPointerIndex(activeId).let { it >= 0 && !TouchFeel.isStylus(event, it) }) {
+                    cancelStroke()
+                }
+                if (current != null || !TouchFeel.accepts(event, i)) return true
+                activeId = event.getPointerId(i)
+                contact.begin(event, i)
                 beginStroke()
                 haptics.down()
-                add(event.x, event.y, event.eventTime, TouchFeel.pressure(event), contact.ratio(event))
+                addFrom(event, -1, i)
             }
             MotionEvent.ACTION_MOVE -> {
                 if (current == null) return true
-                for (h in 0 until event.historySize) {
-                    add(event.getHistoricalX(h), event.getHistoricalY(h), event.getHistoricalEventTime(h), TouchFeel.pressure(event, h), contact.ratio(event, h))
-                }
-                add(event.x, event.y, event.eventTime, TouchFeel.pressure(event), contact.ratio(event))
+                val i = event.findPointerIndex(activeId)
+                if (i < 0) return true
+                TouchFeel.observe(event, i)
+                for (h in 0 until event.historySize) addFrom(event, h, i)
+                addFrom(event, -1, i)
             }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_CANCEL -> {
                 if (current == null) return true
-                add(event.x, event.y, event.eventTime, TouchFeel.pressure(event), contact.ratio(event))
+                val i = event.actionIndex
+                if (event.actionMasked != MotionEvent.ACTION_CANCEL && event.getPointerId(i) != activeId) return true
+                activeId = -1
+                if (Build.VERSION.SDK_INT >= 33 && event.flags and MotionEvent.FLAG_CANCELED != 0) { cancelStroke(); return true }
+                if (event.actionMasked != MotionEvent.ACTION_CANCEL) addFrom(event, -1, i)
                 endStroke()
             }
         }
         return true
+    }
+
+    private fun addFrom(e: MotionEvent, h: Int, i: Int) {
+        val lv = TouchFeel.leanVector(e, h, i)
+        if (h < 0) add(e.getX(i), e.getY(i), e.eventTime, TouchFeel.pressure(e, -1, i), contact.ratio(e, -1, i), lv[0], lv[1])
+        else add(e.getHistoricalX(i, h), e.getHistoricalY(i, h), e.getHistoricalEventTime(h), TouchFeel.pressure(e, h, i), contact.ratio(e, h, i), lv[0], lv[1])
+    }
+
+    private var activeId = -1
+    private val hover = TouchFeel.Hover()
+    private val hoverPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+
+    override fun onHoverEvent(event: MotionEvent): Boolean {
+        if (hover.on(event)) { invalidate(); return true }
+        return super.onHoverEvent(event)
+    }
+
+    private fun drawHover(c: Canvas) {
+        if (!hover.visible || current != null) return
+        val d = resources.displayMetrics.density
+        val r = max(3f * d, brush.sizeDp * (cell / CELL_REF) * brushSize.coerceIn(0.3f, 3f) * 0.4f)
+        hoverPaint.strokeWidth = 1.2f * d
+        hoverPaint.color = Color.argb(150, 60, 40, 30)
+        c.drawCircle(hover.x, hover.y, r, hoverPaint)
+        c.drawCircle(hover.x, hover.y, 1.6f * d, hoverPaint)
+        if (hover.lean[0] != 0f || hover.lean[1] != 0f) c.drawLine(hover.x, hover.y, hover.x + hover.lean[0] * r * 1.6f, hover.y + hover.lean[1] * r * 1.6f, hoverPaint)
+    }
+
+    /** 这一笔不算（系统判定误触，或者手指先碰到后换成了笔）：擦掉，不评。 */
+    private fun cancelStroke() {
+        removeCallbacks(holdTick)
+        current = null
+        history.removeLastOrNull()?.let { prev ->
+            ink?.eraseColor(Color.TRANSPARENT)
+            inkCanvas.drawBitmap(prev, 0f, 0f, null)
+            prev.recycle()
+        }
+        invalidate()
     }
 
     /** 以下三个方法也供测试直接调用，模拟一笔。 */
@@ -433,15 +490,16 @@ class PracticeView(context: Context) : View(context) {
         postDelayed(holdTick, 16)
     }
 
-    fun add(x: Float, y: Float, t: Long, pr: Float, contactRatio: Float = 0f) {
+    fun add(x: Float, y: Float, t: Long, pr: Float, contactRatio: Float = 0f, leanX: Float = 0f, leanY: Float = 0f) {
         val b = current ?: return
-        b.add(InkPoint(x, y, t, pr, contactRatio))
+        b.add(InkPoint(x, y, t, pr, contactRatio, leanX, leanY))
         val ux = (x - ox) / cell * 1024f
         val uy = (y - oy) / cell * 1024f
         points += PointF(ux, uy)
-        userPts += UserPt(ux, uy, t, b.currentDepth)
+        // 手写笔有压感时，运笔反馈直接看真实的压力；手指按笔触模型估出的深浅
+        userPts += UserPt(ux, uy, t, if (pr >= 0f) pr else b.currentDepth)
         haptics.depth(b.currentDepth)
-        holdX = x; holdY = y; holdPr = pr; holdContact = contactRatio; holdT = SystemClock.uptimeMillis()
+        holdX = x; holdY = y; holdPr = pr; holdContact = contactRatio; holdLeanX = leanX; holdLeanY = leanY; holdT = SystemClock.uptimeMillis()
         // 跟写提示：走到这一笔的哪一段了
         val tc = teach
         if (tc != null && step < tc.medians.size) {

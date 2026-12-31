@@ -25,7 +25,14 @@ const val CELL_REF = 150f
  * 一个采样点：位置、时间、压力（手指为 -1，表示用速度估算粗细）。
  * contact 是手指接触面积相对落笔时的倍数，设备不报告时为 0。手写笔的倾斜已经折算进 pressure。
  */
-data class InkPoint(val x: Float, val y: Float, val t: Long, val pressure: Float, val contact: Float = 0f)
+/**
+ * 一个书写采样点。pressure < 0 表示没有真实压力（手指）。contact 是手指接触面积相对落笔时的倍数（0 = 没有）。
+ * leanX/leanY：手写笔倾斜时笔毫铺向的方向（单位向量乘倾斜程度 0..1），用来画侧锋；竖直或不支持倾斜时为 0。
+ */
+data class InkPoint(
+    val x: Float, val y: Float, val t: Long, val pressure: Float,
+    val contact: Float = 0f, val leanX: Float = 0f, val leanY: Float = 0f,
+)
 
 /**
  * 一笔的完整记录。points 以「格」为单位（一格 = 1），scale 是书写时每格的像素数。

@@ -137,6 +137,8 @@ class BrushCanvasView(context: Context) : View(context) {
         set(v) { haptics.enabled = v }
     private val contact = TouchFeel.Contact()
     private var holdContact = 0f
+    private var holdLeanX = 0f
+    private var holdLeanY = 0f
 
     init {
         isFocusable = true
@@ -400,83 +402,128 @@ class BrushCanvasView(context: Context) : View(context) {
         if (cur != null && predN > 0) cur.previewTo(canvas, predX, predY, predN)
         canvas.restore()
         if (demo != null) drawDemo(canvas)
+        drawHover(canvas)
     }
 
     // ============================================================ 书写
 
-    private fun pressureOf(e: MotionEvent, pos: Int = -1): Float = TouchFeel.pressure(e, pos)
+    /** 正在写字的那个触点（手写笔在用时，手指、手掌的触点不出墨）。 */
+    private var activeId = -1
+    private val hover = TouchFeel.Hover()
+    private val hoverPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+
+    override fun onHoverEvent(event: MotionEvent): Boolean {
+        if (hover.on(event)) { invalidate(); return true }
+        return super.onHoverEvent(event)
+    }
+
+    /** 悬停时画出笔尖会落在哪里、大概多粗，侧锋时偏向笔毫铺开的一侧。 */
+    private fun drawHover(c: Canvas) {
+        if (!hover.visible || current != null) return
+        val r = max(3f * density, brush.sizeDp * s / CELL_REF * brushSize.coerceIn(0.3f, 3f) * 0.4f)
+        hoverPaint.strokeWidth = 1.2f * density
+        hoverPaint.color = if (paper.red) Color.argb(170, 255, 236, 200) else Color.argb(150, 60, 40, 30)
+        c.drawCircle(hover.x, hover.y, r, hoverPaint)
+        c.drawCircle(hover.x, hover.y, 1.6f * density, hoverPaint)
+        if (hover.lean[0] != 0f || hover.lean[1] != 0f) {
+            c.drawLine(hover.x, hover.y, hover.x + hover.lean[0] * r * 1.6f, hover.y + hover.lean[1] * r * 1.6f, hoverPaint)
+        }
+    }
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val sh = sheet ?: return false
-        if (event.getToolType(0) == MotionEvent.TOOL_TYPE_ERASER) return true
         when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) requestUnbufferedDispatch(event)
-                parent?.requestDisallowInterceptTouchEvent(true)
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                val i = event.actionIndex
+                TouchFeel.observe(event, i)
+                hover.visible = false
+                if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) requestUnbufferedDispatch(event)
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                }
+                // 手指先碰了屏幕，接着笔落下：换成用笔写，手指那一笔作废
+                val b0 = current
+                if (b0 != null && TouchFeel.isStylus(event, i) && event.findPointerIndex(activeId).let { it >= 0 && !TouchFeel.isStylus(event, it) }) {
+                    cancelStroke()
+                }
+                if (current != null || !TouchFeel.accepts(event, i)) return true
                 if (animating) animator?.end()
                 if (demo != null) stopDemo()
                 if (sealMode) {
-                    sh.add(SealRecord((event.x - ox) / s, (event.y - oy) / s, sealText, 0.2f, Random.nextInt()), sealTypeface)
+                    sh.add(SealRecord((event.getX(i) - ox) / s, (event.getY(i) - oy) / s, sealText, 0.2f, Random.nextInt()), sealTypeface)
                     sealMode = false
                     listener?.onSealPlaced()
                     invalidate()
                     return true
                 }
+                activeId = event.getPointerId(i)
                 if (ink <= 0.001f) listener?.onInkEmpty()
                 predictor?.record(event)
-                contact.begin(event)
+                contact.begin(event, i)
                 haptics.down()
                 currentSeed = Random.nextInt()
                 currentInkStart = ink
                 currentScale = s
                 currentPoints = ArrayList(256)
                 current = StrokeBuilder(liveCanvas, brush, inkTone, s / CELL_REF, ink, currentSeed, paper == PaperStyle.XUAN, brushSize, inkStrength)
-                addPoints(event, includeHistory = false)
+                addPoints(event, i, includeHistory = false)
                 removeCallbacks(holdTick)
                 postDelayed(holdTick, 16)
             }
             MotionEvent.ACTION_MOVE -> {
                 val b = current ?: return true
+                val i = event.findPointerIndex(activeId)
+                if (i < 0) return true
+                TouchFeel.observe(event, i)
                 predictor?.record(event)
-                addPoints(event, includeHistory = true)
+                addPoints(event, i, includeHistory = true)
                 ink = b.inkLeft
                 predict()
                 reportInk()
             }
-            MotionEvent.ACTION_UP -> {
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
                 val b = current ?: return true
-                addPoints(event, includeHistory = true)
+                val i = event.actionIndex
+                if (event.getPointerId(i) != activeId) return true
+                activeId = -1
+                // 系统判定这是误触（比如手掌），整笔不要
+                if (Build.VERSION.SDK_INT >= 33 && event.flags and MotionEvent.FLAG_CANCELED != 0) { cancelStroke(); invalidate(); return true }
+                addPoints(event, i, includeHistory = true)
                 commitStroke(b)
             }
             MotionEvent.ACTION_CANCEL -> {
                 val b = current ?: return true
+                activeId = -1
+                if (Build.VERSION.SDK_INT >= 33 && event.flags and MotionEvent.FLAG_CANCELED != 0) { cancelStroke(); invalidate(); return true }
                 commitStroke(b)
             }
         }
         return true
     }
 
-    private fun addPoints(e: MotionEvent, includeHistory: Boolean) {
+    private fun addPoints(e: MotionEvent, i: Int, includeHistory: Boolean) {
         val b = current ?: return
         b.resetDirty()
         val rec = picture.beginRecording(width, height)
         b.canvas = rec
         if (includeHistory) {
             for (h in 0 until e.historySize) {
-                addPoint(b, e.getHistoricalX(h), e.getHistoricalY(h), e.getHistoricalEventTime(h), pressureOf(e, h), contact.ratio(e, h))
+                val lv = TouchFeel.leanVector(e, h, i)
+                addPoint(b, e.getHistoricalX(i, h), e.getHistoricalY(i, h), e.getHistoricalEventTime(h), TouchFeel.pressure(e, h, i), contact.ratio(e, h, i), lv[0], lv[1])
             }
         }
-        addPoint(b, e.x, e.y, e.eventTime, pressureOf(e), contact.ratio(e))
+        val lv = TouchFeel.leanVector(e, -1, i)
+        addPoint(b, e.getX(i), e.getY(i), e.eventTime, TouchFeel.pressure(e, -1, i), contact.ratio(e, -1, i), lv[0], lv[1])
         picture.endRecording()
         flushPicture(b.dirty)
         haptics.depth(b.currentDepth)
     }
 
-    private fun addPoint(b: StrokeBuilder, x: Float, y: Float, t: Long, pr: Float, ct: Float = holdContact) {
-        currentPoints += InkPoint((x - ox) / currentScale, (y - oy) / currentScale, t, pr, ct)
-        b.add(InkPoint(x, y, t, pr, ct))
-        holdX = x; holdY = y; holdPr = pr; holdContact = ct; holdT = SystemClock.uptimeMillis()
+    private fun addPoint(b: StrokeBuilder, x: Float, y: Float, t: Long, pr: Float, ct: Float = holdContact, lx: Float = holdLeanX, ly: Float = holdLeanY) {
+        currentPoints += InkPoint((x - ox) / currentScale, (y - oy) / currentScale, t, pr, ct, lx, ly)
+        b.add(InkPoint(x, y, t, pr, ct, lx, ly))
+        holdX = x; holdY = y; holdPr = pr; holdContact = ct; holdLeanX = lx; holdLeanY = ly; holdT = SystemClock.uptimeMillis()
     }
 
     // 按住不动时系统不一定发移动事件；每帧补一个原地的点（也记进笔画），笔才会慢慢压开、墨慢慢洇出

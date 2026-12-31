@@ -91,6 +91,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     init {
+        write.haptics = prefs.getBoolean("haptics", true)
+        viewModelScope.launch {
+            androidx.compose.runtime.snapshotFlow { write.haptics }.collect { prefs.edit().putBoolean("haptics", it).apply() }
+        }
         recheck()
     }
 
@@ -131,6 +135,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             report = withContext(Dispatchers.Default) { PingzeChecker.check(d.upper, d.lower, std) }
         }
+    }
+
+    // 手写笔
+    var penCurve by mutableStateOf(prefs.getFloat("pen_curve", 1f).also { com.moyun.duilian.brush.TouchFeel.curve = it })
+        private set
+    var rejectFingers by mutableStateOf(prefs.getBoolean("pen_reject", true).also { com.moyun.duilian.brush.TouchFeel.rejectFingers = it })
+        private set
+
+    fun setPenCurve(v: Float) {
+        penCurve = v
+        com.moyun.duilian.brush.TouchFeel.curve = v
+        prefs.edit().putFloat("pen_curve", v).apply()
+    }
+
+    fun setRejectFingers(v: Boolean) {
+        rejectFingers = v
+        com.moyun.duilian.brush.TouchFeel.rejectFingers = v
+        prefs.edit().putBoolean("pen_reject", v).apply()
+    }
+
+    fun setHaptics(v: Boolean) {
+        write.haptics = v
+        prefs.edit().putBoolean("haptics", v).apply()
     }
 
     fun setTone(std: ToneStandard) {

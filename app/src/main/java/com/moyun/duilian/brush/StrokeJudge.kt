@@ -20,38 +20,16 @@ enum class StrokeKind(val label: String, val tip: String) {
     ;
 
     companion object {
-        /** 按中线的走向粗略判断是哪种笔画（坐标 y 向下）。 */
-        fun of(m: List<PointF>): StrokeKind {
-            if (m.size < 2) return DIAN
-            var len = 0f
-            for (k in 1 until m.size) len += hypot(m[k].x - m[k - 1].x, m[k].y - m[k - 1].y)
-            val dx = m.last().x - m.first().x
-            val dy = m.last().y - m.first().y
-            // 转折：中途方向变化很大
-            var maxTurn = 0f
-            var turnAt = 0f
-            var acc = 0f
-            for (k in 1 until m.size - 1) {
-                val ax = m[k].x - m[k - 1].x; val ay = m[k].y - m[k - 1].y
-                val bx = m[k + 1].x - m[k].x; val by = m[k + 1].y - m[k].y
-                val la = hypot(ax, ay); val lb = hypot(bx, by)
-                acc += la
-                if (la < 1f || lb < 1f) continue
-                val cos = ((ax * bx + ay * by) / (la * lb)).coerceIn(-1f, 1f)
-                val turn = acos(cos)
-                if (turn > maxTurn) { maxTurn = turn; turnAt = acc / len }
-            }
-            if (len < 150f) return if (dx > 0 && dy < 0) TI else DIAN
-            if (maxTurn > 1.1f) return if (turnAt > 0.72f) GOU else ZHE
-            val ax = abs(dx); val ay = abs(dy)
-            return when {
-                ax > ay * 2.2f -> if (dx > 0) (if (dy < -ax * 0.25f) TI else HENG) else HENG
-                ay > ax * 2.2f -> SHU
-                dx < 0 && dy > 0 -> PIE
-                dx > 0 && dy > 0 -> NA
-                dx > 0 && dy < 0 -> TI
-                else -> PIE
-            }
+        /** 和教写共用一套笔画识别（楷书运笔里的十种笔画），这里归成八类给位置指点用。 */
+        fun of(m: List<PointF>): StrokeKind = when (com.moyun.duilian.core.Yunbi.classify(m.map { com.moyun.duilian.core.Pt(it.x, it.y) })) {
+            com.moyun.duilian.core.Bihua.DIAN -> DIAN
+            com.moyun.duilian.core.Bihua.HENG -> HENG
+            com.moyun.duilian.core.Bihua.SHU, com.moyun.duilian.core.Bihua.XUANZHEN -> SHU
+            com.moyun.duilian.core.Bihua.TI -> TI
+            com.moyun.duilian.core.Bihua.PIE, com.moyun.duilian.core.Bihua.DUANPIE -> PIE
+            com.moyun.duilian.core.Bihua.NA -> NA
+            com.moyun.duilian.core.Bihua.ZHE -> ZHE
+            com.moyun.duilian.core.Bihua.GOU -> GOU
         }
     }
 }

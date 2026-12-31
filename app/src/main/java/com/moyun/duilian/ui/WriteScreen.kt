@@ -598,7 +598,7 @@ private fun InkPanel(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text("落笔、顿笔轻轻震动", fontSize = 13.sp)
-                            Text("手写笔会读压力和倾斜；手指按快慢、停留，支持的手机还读接触面积", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("手写笔读压力、倾斜和方位（设置里能看到这支笔支持哪些、调压感轻重）；手指按快慢、停留，支持的手机还读接触面积", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         androidx.compose.material3.Switch(
                             checked = w.haptics, onCheckedChange = { w.haptics = it },

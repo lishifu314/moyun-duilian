@@ -150,10 +150,19 @@ object Yunbi {
         val dy = m.last().y - m.first().y
         val r = resample(m, N)
         val (turn, at) = maxTurn(r)
-        if (len < 150f) return if (dx > 0 && dy < -abs(dx) * 0.3f) Bihua.TI else Bihua.DIAN
-        if (turn > 1.1f) return if (at > 0.72f) Bihua.GOU else Bihua.ZHE
         val ax = abs(dx)
         val ay = abs(dy)
+        if (len < 150f) return when {
+            ax > ay * 2.2f -> if (dx > 0 && dy < -ax * 0.25f) Bihua.TI else Bihua.HENG
+            ay > ax * 2.2f -> Bihua.SHU
+            dx > 0 && dy < -ax * 0.3f -> Bihua.TI
+            else -> Bihua.DIAN
+        }
+        if (turn > 1.1f) return if (at > 0.72f) Bihua.GOU else Bihua.ZHE
+        // 圆转的折（如「日」「口」的横折）：前后两段的走向相差很大
+        val (chord, chordAt) = chordTurn(r)
+        if (chord > 1.5f && chordAt in 0.2f..0.8f) return Bihua.ZHE
+        if (dx > 0 && dy > 0 && len < 280f) return Bihua.DIAN
         return when {
             ax > ay * 2.2f -> if (dx > 0 && dy < -ax * 0.25f) Bihua.TI else Bihua.HENG
             ay > ax * 2.2f -> {
@@ -459,6 +468,21 @@ object Yunbi {
             val c = (a.x * b.x + a.y * b.y).coerceIn(-1f, 1f)
             val turn = acos(c)
             if (turn > best) { best = turn; at = k / (r.size - 1f) }
+        }
+        return best to at
+    }
+
+    /** 从起点到 k 与从 k 到终点两段走向的最大夹角（两段都至少占全长的 15%）。 */
+    private fun chordTurn(r: List<Pt>): Pair<Float, Float> {
+        var best = 0f
+        var at = 0f
+        val n = r.size
+        if (n < 4) return 0f to 0f
+        for (k in (n * 0.15f).toInt()..(n * 0.85f).toInt()) {
+            val a = dir(r[0], r[k])
+            val b = dir(r[k], r[n - 1])
+            val turn = acos((a.x * b.x + a.y * b.y).coerceIn(-1f, 1f))
+            if (turn > best) { best = turn; at = k / (n - 1f) }
         }
         return best to at
     }

@@ -310,7 +310,7 @@ fun LearnScreen(vm: AppViewModel, onClose: () -> Unit) {
                                 LearnSlider("浓淡", vm.write.inkStrength, 0.35f..1.1f) { vm.write.inkStrength = it }
                                 Text("和挥毫页共用同一支笔，在这里调好，回去写对联也是这个粗细。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 LearnSwitch("写完一笔，自动示范下一笔", autoDemo) { autoDemo = it }
-                                LearnSwitch("落笔、顿笔轻轻震动", vm.write.haptics) { vm.write.haptics = it }
+                                LearnSwitch("落笔、顿笔轻轻震动", vm.write.haptics) { vm.setHaptics(it) }
                             }
                         }
                         Text(

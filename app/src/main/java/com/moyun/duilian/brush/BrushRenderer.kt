@@ -138,6 +138,9 @@ class StrokeBuilder(
 
     /** 手指接触面积相对落笔时的倍数（0 = 设备不报告）。手指压得重，接触面变大，笔也压得深。 */
     private var contact = 0f
+    /** 手写笔倾斜：笔毫铺向的方向乘倾斜程度（0..1）。 */
+    private var leanX = 0f
+    private var leanY = 0f
     private var vx = 0f
     private var vy = 0f
     private var lastPr = -1f
@@ -184,10 +187,18 @@ class StrokeBuilder(
             dx *= k; dy *= k
             tx = hx + dx; ty = hy + dy
         }
-        // 毫有弹性：停下时笔尖慢慢回到笔肚下面
+        // 毫有弹性：停下时笔尖慢慢回到笔肚下面。笔杆放斜时（侧锋），笔毫倒向一边，笔尖停在那一侧
         val relax = (1f - exp(-dt / 240f)) * 0.6f
-        tx += (hx - tx) * relax
-        ty += (hy - ty) * relax
+        val restX = hx + leanX * len * 0.9f
+        val restY = hy + leanY * len * 0.9f
+        tx += (restX - tx) * relax
+        ty += (restY - ty) * relax
+        if (leanX != 0f || leanY != 0f) {
+            // 侧锋时笔毫贴着纸往倒的那一边铺：笔尖向那边拉得更快
+            val pull = (1f - exp(-dt / 70f)) * hypot(leanX, leanY)
+            tx += (restX - tx) * pull
+            ty += (restY - ty) * pull
+        }
     }
 
     /** 笔肚从当前位置走到 (x, y)，用时 dt 毫秒，途中按间距盖印。 */
@@ -215,6 +226,8 @@ class StrokeBuilder(
     fun add(p: InkPoint) {
         val t = if (count == 0) p.t else max(p.t, lastT)
         contact = p.contact
+        leanX = p.leanX
+        leanY = p.leanY
         if (count == 0) {
             lastX = p.x; lastY = p.y; lastT = t
             prevRawX = p.x; prevRawY = p.y; prevMidX = p.x; prevMidY = p.y
