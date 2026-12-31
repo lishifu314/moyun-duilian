@@ -61,7 +61,7 @@ object GreetingRenderer {
         val w = c.width.toFloat()
         val h = c.height.toFloat()
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        p.shader = LinearGradient(0f, 0f, 0f, h, intArrayOf(Color.rgb(0xD6, 0x2D, 0x22), Color.rgb(0xB5, 0x1B, 0x16), Color.rgb(0x8E, 0x10, 0x0E)), null, Shader.TileMode.CLAMP)
+        p.color = Color.BLACK; p.shader = LinearGradient(0f, 0f, 0f, h, intArrayOf(Color.rgb(0xD6, 0x2D, 0x22), Color.rgb(0xB5, 0x1B, 0x16), Color.rgb(0x8E, 0x10, 0x0E)), null, Shader.TileMode.CLAMP)
         c.drawRect(0f, 0f, w, h, p)
         p.shader = null
         clouds(c, w, h, Color.argb(34, 255, 210, 150))
@@ -70,7 +70,7 @@ object GreetingRenderer {
             moveTo(0f, 0f); lineTo(w, 0f); lineTo(w, h * 0.3f)
             quadTo(w / 2, h * 0.42f, 0f, h * 0.3f); close()
         }
-        p.shader = LinearGradient(0f, 0f, 0f, h * 0.42f, Color.rgb(0xE0, 0x3A, 0x2C), Color.rgb(0xC0, 0x22, 0x1A), Shader.TileMode.CLAMP)
+        p.color = Color.BLACK; p.shader = LinearGradient(0f, 0f, 0f, h * 0.42f, Color.rgb(0xE0, 0x3A, 0x2C), Color.rgb(0xC0, 0x22, 0x1A), Shader.TileMode.CLAMP)
         c.drawPath(flap, p)
         p.shader = null
         p.style = Paint.Style.STROKE
@@ -90,7 +90,7 @@ object GreetingRenderer {
         // 生肖圆章（开口处）
         val cy = h * 0.4f
         val rad = w * 0.15f
-        p.shader = RadialGradient(w / 2 - rad * 0.3f, cy - rad * 0.3f, rad * 1.4f, intArrayOf(Color.rgb(0xFF, 0xEB, 0xAE), GOLD, GOLD_DEEP), floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP)
+        p.color = Color.BLACK; p.shader = RadialGradient(w / 2 - rad * 0.3f, cy - rad * 0.3f, rad * 1.4f, intArrayOf(Color.rgb(0xFF, 0xEB, 0xAE), GOLD, GOLD_DEEP), floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP)
         c.drawCircle(w / 2, cy, rad, p)
         p.shader = null
         p.color = Color.rgb(0xA8, 0x18, 0x12)
@@ -127,7 +127,7 @@ object GreetingRenderer {
         PaperArt.draw(c, RectF(0f, 0f, w, h), PaperStyle.XUAN, 21)
         // 左侧朱红色块，放一副小对联
         val left = RectF(0f, 0f, w * 0.42f, h)
-        p.shader = LinearGradient(0f, 0f, left.right, h, Color.rgb(0xB8, 0x24, 0x1C), Color.rgb(0x86, 0x12, 0x10), Shader.TileMode.CLAMP)
+        p.color = Color.BLACK; p.shader = LinearGradient(0f, 0f, left.right, h, Color.rgb(0xB8, 0x24, 0x1C), Color.rgb(0x86, 0x12, 0x10), Shader.TileMode.CLAMP)
         c.drawRect(left, p)
         p.shader = null
         clouds(c, left.right, h, Color.argb(30, 255, 210, 150))
@@ -164,7 +164,7 @@ object GreetingRenderer {
         val w = c.width.toFloat()
         val h = c.height.toFloat()
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        p.shader = LinearGradient(0f, 0f, 0f, h, Color.rgb(0xC4, 0x26, 0x1E), Color.rgb(0x8C, 0x12, 0x0F), Shader.TileMode.CLAMP)
+        p.color = Color.BLACK; p.shader = LinearGradient(0f, 0f, 0f, h, Color.rgb(0xC4, 0x26, 0x1E), Color.rgb(0x8C, 0x12, 0x0F), Shader.TileMode.CLAMP)
         c.drawRect(0f, 0f, w, h, p)
         p.shader = null
         clouds(c, w, h, Color.argb(30, 255, 210, 150))
@@ -260,7 +260,7 @@ object GreetingRenderer {
         val base = cy - (fm.ascent + fm.descent) / 2
         p.color = Color.argb(110, 60, 0, 0)
         c.drawText(s, cx + size * 0.03f, base + size * 0.04f, p)
-        p.shader = LinearGradient(0f, cy - size / 2, 0f, cy + size / 2, intArrayOf(Color.rgb(0xFF, 0xEE, 0xB8), GOLD, GOLD_DEEP), null, Shader.TileMode.CLAMP)
+        p.color = Color.BLACK; p.shader = LinearGradient(0f, cy - size / 2, 0f, cy + size / 2, intArrayOf(Color.rgb(0xFF, 0xEE, 0xB8), GOLD, GOLD_DEEP), null, Shader.TileMode.CLAMP)
         c.drawText(s, cx, base, p)
     }
 

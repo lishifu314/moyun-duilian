@@ -17,6 +17,9 @@ import com.moyun.duilian.core.OfflineGenerator
 import com.moyun.duilian.core.PingzeChecker
 import com.moyun.duilian.core.ToneStandard
 import com.moyun.duilian.render.CoupletDesign
+import com.moyun.duilian.render.InkStyle
+import com.moyun.duilian.render.PaperStyle
+import com.moyun.duilian.brush.InkTone
 import com.moyun.duilian.render.CoupletRenderer
 import com.moyun.duilian.render.SceneComposer
 import com.moyun.duilian.brush.StrokeOrder
@@ -84,8 +87,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun updateDesign(transform: (CoupletDesign) -> CoupletDesign) {
         val old = design
-        design = transform(old)
+        var next = transform(old)
+        // 红纸上的朱砂字看不清：刚选了朱砂就换成宣纸，刚选了红纸就把朱砂换成墨
+        if (next.paper.red && next.ink == InkStyle.CINNABAR) {
+            next = if (old.ink != InkStyle.CINNABAR) next.copy(paper = PaperStyle.XUAN) else next.copy(ink = InkStyle.BLACK)
+        }
+        design = next
+        // 挥毫页写字的纸与门上贴的纸始终是同一种
+        if (write.paper != next.paper) write.paper = next.paper
+        if (next.paper.red && write.inkTone == InkTone.CINNABAR) write.inkTone = InkTone.THICK
         if (old.upper != design.upper || old.lower != design.lower) recheck()
+    }
+
+    /** 挥毫页换笔墨：红纸上选朱砂时把纸换成宣纸，返回提示语。 */
+    fun setWriteInk(t: InkTone): String? {
+        write.inkTone = t
+        if (t == InkTone.CINNABAR && design.paper.red) {
+            updateDesign { it.copy(paper = PaperStyle.XUAN) }
+            return "朱砂写在红纸上看不清，已换成宣纸"
+        }
+        return null
     }
 
     fun useCouplet(c: Couplet) {

@@ -121,11 +121,15 @@ object SheetPainter {
             p.color = if (rnd.nextBoolean()) Color.argb(14, 255, 240, 220) else Color.argb(18, 0, 0, 0)
             c.drawCircle(rnd.nextFloat() * w, rnd.nextFloat() * h, max(1f, density * (0.4f + rnd.nextFloat())), p)
         }
+        // 毛毡的绒毛
+        val all = RectF(0f, 0f, w.toFloat(), h.toFloat())
+        PaperArt.grain(c, all, 1, Color.argb(26, 255, 240, 225), max(0.6f, density * 0.5f), 3)
+        PaperArt.grain(c, all, 0, Color.argb(40, 0, 0, 0), max(1f, density * 1.2f), 5)
         val shade = android.graphics.RadialGradient(
             w / 2f, h / 2f, max(w, h) * 0.75f,
             intArrayOf(Color.TRANSPARENT, Color.argb(90, 0, 0, 0)), floatArrayOf(0.45f, 1f), android.graphics.Shader.TileMode.CLAMP,
         )
-        p.shader = shade
+        p.color = Color.BLACK; p.shader = shade
         c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p)
         p.shader = null
     }

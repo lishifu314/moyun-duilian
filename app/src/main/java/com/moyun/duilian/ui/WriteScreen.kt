@@ -82,6 +82,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
@@ -90,6 +91,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -103,6 +105,7 @@ import com.moyun.duilian.brush.GridStyle
 import com.moyun.duilian.brush.InkTone
 import com.moyun.duilian.brush.SheetGeometry
 import com.moyun.duilian.brush.SheetPainter
+import com.moyun.duilian.render.DoorScene
 import com.moyun.duilian.brush.TraceMode
 import com.moyun.duilian.brush.WriteTarget
 import com.moyun.duilian.fonts.CalligraphyFont
@@ -150,6 +153,8 @@ fun WriteScreen(vm: AppViewModel, wide: Boolean) {
     val traceTf = remember(traceFont) { CalligraphyFont.typeface(ctx, traceFont) }
 
     LaunchedEffect(d.upper, d.lower, d.horizontal) { vm.loadStrokes(ctx) }
+    // 写字的纸跟随创作页选的纸
+    LaunchedEffect(d.paper) { if (w.paper != d.paper) w.paper = d.paper }
 
     val canvasArea: @Composable (Modifier) -> Unit = { m ->
         Box(m.clip(RoundedCornerShape(14.dp)).border(1.dp, Hue.Gold.copy(alpha = 0.55f), RoundedCornerShape(14.dp))) {
@@ -236,7 +241,7 @@ fun WriteScreen(vm: AppViewModel, wide: Boolean) {
                     view?.dip(); dipTick++; hint = null
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 },
-                onInkTone = { w.inkTone = it; view?.dip(); dipTick++ },
+                onInkTone = { t -> vm.setWriteInk(t)?.let { hint = it }; view?.dip(); dipTick++ },
                 onUndo = { view?.undo() },
                 onClear = { askClear = true },
                 onSeal = { showSealDialog = true },
@@ -379,8 +384,36 @@ fun DoorPicker(vm: AppViewModel, modifier: Modifier) {
     val selected = w.target
     val glow by animateFloatAsState(1f, tween(300), label = "glow")
     val textPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER } }
+    // 门、墙、纸是缓存的位图（纸张、字数、尺寸变了才重画），字和墨迹每帧叠上去
+    var pickerSize by remember { mutableStateOf(IntSize.Zero) }
+    var backdrop by remember { mutableStateOf<Bitmap?>(null) }
+    val cU = w.cells(d, WriteTarget.UPPER)
+    val cL = w.cells(d, WriteTarget.LOWER)
+    val cH = w.cells(d, WriteTarget.HORIZONTAL)
+    LaunchedEffect(pickerSize, w.paper, cU, cL, cH, d.horizontalRtl) {
+        if (pickerSize.width <= 0 || pickerSize.height <= 0) return@LaunchedEffect
+        val pw = pickerSize.width.toFloat()
+        val ph = pickerSize.height.toFloat()
+        val lay = pickerLayout(vm, pw, ph)
+        val geos = WriteTarget.entries.associateWith { w.geometry(d, it) }
+        val paper = w.paper
+        backdrop = withContext(Dispatchers.Default) {
+            Bitmap.createBitmap(pickerSize.width, pickerSize.height, Bitmap.Config.ARGB_8888).also { bmp ->
+                val c = AndroidCanvas(bmp)
+                DoorScene.drawMiniDoor(
+                    c, pw, ph, lay.door,
+                    listOf(lay.rects.getValue(WriteTarget.UPPER), lay.rects.getValue(WriteTarget.LOWER)),
+                    lay.rects.getValue(WriteTarget.HORIZONTAL), lay.unit,
+                )
+                for ((t, r) in lay.rects) {
+                    val g = geos.getValue(t)
+                    SheetPainter.drawPaper(c, g, r.left, r.top, r.width() / g.width, paper, seed = t.ordinal + 1, shadow = true)
+                }
+            }
+        }
+    }
     Canvas(
-        modifier.pointerInput(d, w.cells(d, WriteTarget.UPPER), w.cells(d, WriteTarget.LOWER), w.cells(d, WriteTarget.HORIZONTAL)) {
+        modifier.onSizeChanged { pickerSize = it }.pointerInput(d, w.cells(d, WriteTarget.UPPER), w.cells(d, WriteTarget.LOWER), w.cells(d, WriteTarget.HORIZONTAL)) {
             detectTapGestures { p ->
                 val lay = pickerLayout(vm, size.width.toFloat(), size.height.toFloat())
                 // 福字在门上，先判断
@@ -395,17 +428,8 @@ fun DoorPicker(vm: AppViewModel, modifier: Modifier) {
     ) {
         val lay = pickerLayout(vm, size.width, size.height)
         val u = lay.unit
-        // 门扇
-        val door = lay.door
-        drawRoundRect(
-            Brush.verticalGradient(listOf(Color(0xFF6E1A14), Color(0xFF4A100C))),
-            Offset(door.left, door.top), Size(door.width(), door.height()), CornerRadius(u * 0.08f),
-        )
-        drawLine(Color(0x66000000), Offset(door.centerX(), door.top), Offset(door.centerX(), door.bottom), strokeWidth = max(1f, u * 0.04f))
-        for (side in listOf(-1, 1)) {
-            drawCircle(Hue.Gold.copy(alpha = 0.8f), u * 0.12f, Offset(door.centerX() + side * u * 0.35f, door.top + door.height() * 0.62f), style = Stroke(u * 0.04f))
-        }
         val nc = drawContext.canvas.nativeCanvas
+        backdrop?.let { if (it.width == size.width.toInt()) nc.drawBitmap(it, 0f, 0f, null) }
         for ((t, r) in lay.rects) {
             val g = w.geometry(d, t)
             val s = r.width() / g.width
@@ -417,7 +441,7 @@ fun DoorPicker(vm: AppViewModel, modifier: Modifier) {
                     CornerRadius(grow), style = Stroke(u * 0.1f),
                 )
             }
-            SheetPainterCompose.paper(this, r, g, w.paper)
+            if (backdrop == null) SheetPainterCompose.paper(this, r, g, w.paper)
             // 浅浅的联文作参照
             val txt = w.text(d, t)
             textPaint.typeface = tf
@@ -551,7 +575,7 @@ private fun InkPanel(
                     }
                     PanelLabel("纸")
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        PaperStyle.entries.forEach { p -> CnChip(p.label, w.paper == p) { w.paper = p } }
+                        PaperStyle.entries.forEach { p -> CnChip(p.label, w.paper == p) { vm.updateDesign { it.copy(paper = p) } } }
                     }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         GridStyle.entries.forEach { g -> CnChip(g.label, w.grid == g) { w.grid = g } }
@@ -672,27 +696,66 @@ private fun BrushChip(b: BrushType, selected: Boolean, onClick: () -> Unit) {
     }
 }
 
-/** 画一支毛笔：竹杆 + 笔头，笔头粗细按笔种区分。 */
+/**
+ * 画一支毛笔：带竹节的湘妃竹杆、牛角笔斗、顶端挂绳；笔头根部是干净的毫色，
+ * 往下渐渐吃墨变黑，笔尖收成锋。狼毫偏棕、兼毫棕白相间、羊毫与斗笔偏白。
+ */
 @Composable
 fun BrushGlyph(b: BrushType, color: Color, modifier: Modifier) {
     Canvas(modifier) {
         val w = size.width
         val h = size.height
-        val headW = w * (0.28f + b.sizeDp / 48f * 0.55f)
-        val shaftW = w * 0.18f
+        val headW = w * (0.32f + b.sizeDp / 48f * 0.55f)
+        val shaftW = w * 0.2f
+        val sx = (w - shaftW) / 2
+        // 挂绳
+        drawLine(Color(0xFFB0332A), Offset(w / 2, 0f), Offset(w / 2, h * 0.06f), strokeWidth = max(1f, shaftW * 0.25f))
+        drawCircle(Color(0xFFB0332A), shaftW * 0.32f, Offset(w / 2, h * 0.02f), style = Stroke(max(1f, shaftW * 0.18f)))
+        // 竹杆
+        val shaftTop = h * 0.05f
+        val shaftBottom = h * 0.56f
         drawRoundRect(
-            Brush.horizontalGradient(listOf(Color(0xFFB0854A), Color(0xFFD9B47A), Color(0xFFA67A40))),
-            Offset((w - shaftW) / 2, 0f), Size(shaftW, h * 0.62f), CornerRadius(shaftW / 2),
+            Brush.horizontalGradient(listOf(Color(0xFF8A6430), Color(0xFFE2C08A), Color(0xFFC79D5C), Color(0xFF7E5A2A)), startX = sx, endX = sx + shaftW),
+            Offset(sx, shaftTop), Size(shaftW, shaftBottom - shaftTop), CornerRadius(shaftW / 2),
         )
-        drawRect(color.copy(alpha = 0.5f), Offset((w - shaftW * 1.4f) / 2, h * 0.58f), Size(shaftW * 1.4f, h * 0.06f))
+        // 湘妃竹的斑点
+        val spots = listOf(0.12f to 0.3f, 0.27f to 0.7f, 0.41f to 0.4f, 0.48f to 0.62f)
+        for ((fy, fx) in spots) drawCircle(Color(0x885A3416), shaftW * 0.16f, Offset(sx + shaftW * fx, h * fy))
+        // 竹节
+        for (fy in listOf(0.2f, 0.38f)) {
+            drawLine(Color(0xAA5A3C18), Offset(sx, h * fy), Offset(sx + shaftW, h * fy), strokeWidth = max(1f, h * 0.012f))
+            drawLine(Color(0x66FFF1D0), Offset(sx, h * fy + h * 0.012f), Offset(sx + shaftW, h * fy + h * 0.012f), strokeWidth = max(1f, h * 0.008f))
+        }
+        // 牛角笔斗
+        val ferW = shaftW * 1.35f
+        drawRoundRect(
+            Brush.horizontalGradient(listOf(Color(0xFF1E1A16), Color(0xFF5A4C40), Color(0xFF1E1A16)), startX = (w - ferW) / 2, endX = (w + ferW) / 2),
+            Offset((w - ferW) / 2, shaftBottom - h * 0.01f), Size(ferW, h * 0.09f), CornerRadius(ferW * 0.2f),
+        )
+        drawLine(color.copy(alpha = 0.35f), Offset((w - ferW) / 2, shaftBottom + h * 0.02f), Offset((w + ferW) / 2, shaftBottom + h * 0.02f), strokeWidth = max(1f, h * 0.008f))
+        // 笔头
+        val top = shaftBottom + h * 0.075f
         val p = Path().apply {
-            moveTo((w - headW) / 2, h * 0.64f)
-            lineTo((w + headW) / 2, h * 0.64f)
-            quadraticTo((w + headW) / 2, h * 0.86f, w / 2, h)
-            quadraticTo((w - headW) / 2, h * 0.86f, (w - headW) / 2, h * 0.64f)
+            moveTo((w - headW) / 2, top)
+            lineTo((w + headW) / 2, top)
+            cubicTo((w + headW) / 2 + headW * 0.08f, top + (h - top) * 0.45f, w / 2 + headW * 0.12f, h * 0.93f, w / 2, h)
+            cubicTo(w / 2 - headW * 0.12f, h * 0.93f, (w - headW) / 2 - headW * 0.08f, top + (h - top) * 0.45f, (w - headW) / 2, top)
             close()
         }
-        drawPath(p, Color(0xFF1A1714))
+        val hair = when (b) {
+            BrushType.XIAO_KAI -> Color(0xFF9A6A3A)
+            BrushType.ZHONG_KAI -> Color(0xFFCDB58E)
+            else -> Color(0xFFEDE4D2)
+        }
+        drawPath(p, Brush.verticalGradient(listOf(hair, hair, Color(0xFF3A3530), Color(0xFF0E0C0A)), startY = top, endY = h))
+        // 毫丝
+        clipPath(p) {
+            for (k in 1..5) {
+                val fx = (w - headW) / 2 + headW * k / 6f
+                drawLine(Color(0x33000000), Offset(fx, top), Offset(w / 2 + (fx - w / 2) * 0.25f, h), strokeWidth = max(0.6f, headW * 0.03f))
+            }
+            drawLine(Color(0x55FFFFFF), Offset(w / 2 - headW * 0.22f, top), Offset(w / 2 - headW * 0.05f, h * 0.9f), strokeWidth = max(0.6f, headW * 0.05f))
+        }
     }
 }
 
@@ -718,18 +781,44 @@ fun Inkstone(ink: Float, dipTick: Int, tone: InkTone, onDip: () -> Unit, modifie
         Canvas(Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
-            drawOval(Brush.verticalGradient(listOf(Color(0xFF4B4741), Color(0xFF26231F))), Offset(0f, h * 0.18f), Size(w, h * 0.78f))
-            drawOval(Color(0x33FFFFFF), Offset(w * 0.06f, h * 0.22f), Size(w * 0.88f, h * 0.66f), style = Stroke(1.5f))
+            // 端砚：紫褐色石料，带石眼与细小的金星
+            val body = Size(w, h * 0.8f)
+            val o = Offset(0f, h * 0.16f)
+            drawRoundRect(Color(0x55000000), o + Offset(w * 0.02f, h * 0.05f), body, CornerRadius(w * 0.16f))
+            drawRoundRect(
+                Brush.linearGradient(listOf(Color(0xFF5E4A4A), Color(0xFF3E3132), Color(0xFF2A2122)), start = o, end = o + Offset(w, body.height)),
+                o, body, CornerRadius(w * 0.16f),
+            )
+            for ((fx, fy, fr) in STONE_SPECKS) drawCircle(Color(0x40E8D6B0), w * fr, Offset(w * fx, h * fy))
+            drawCircle(Color(0x99B9A46A), w * 0.035f, Offset(w * 0.86f, h * 0.84f))
+            drawCircle(Color(0xCC3E3020), w * 0.016f, Offset(w * 0.86f, h * 0.84f))
+            // 砚边的高光
+            drawRoundRect(Color(0x30FFFFFF), o + Offset(w * 0.04f, h * 0.03f), Size(w * 0.92f, body.height - h * 0.06f), CornerRadius(w * 0.13f), style = Stroke(1.5f))
+            // 砚堂：磨墨的平面，被墨打湿后泛光
+            val depth = 0.3f + 0.7f * shown
             val poolColor = Color(tone.color)
-            val depth = 0.35f + 0.65f * shown
+            val tang = Offset(w * 0.12f, h * 0.42f)
+            val tangSize = Size(w * 0.76f, h * 0.44f)
+            drawRoundRect(Brush.verticalGradient(listOf(Color(0xFF231B1C), Color(0xFF332829)), startY = tang.y, endY = tang.y + tangSize.height), tang, tangSize, CornerRadius(w * 0.1f))
+            drawRoundRect(poolColor.copy(alpha = 0.55f * depth), tang, tangSize, CornerRadius(w * 0.1f))
+            // 砚池：上方的弯月形深池，蓄着墨
             drawOval(
                 Brush.radialGradient(
-                    listOf(poolColor.copy(alpha = depth), poolColor.copy(alpha = depth * 0.85f), Color(0xFF1A1714)),
-                    center = Offset(w * 0.5f, h * 0.6f), radius = w * 0.4f,
+                    listOf(poolColor.copy(alpha = depth), poolColor.copy(alpha = depth * 0.9f), Color(0xFF120E0E)),
+                    center = Offset(w * 0.5f, h * 0.3f), radius = w * 0.34f,
                 ),
-                Offset(w * 0.16f, h * 0.34f), Size(w * 0.68f, h * 0.46f),
+                Offset(w * 0.2f, h * 0.21f), Size(w * 0.6f, h * 0.17f),
             )
-            drawOval(Color.White.copy(alpha = 0.16f * shown), Offset(w * 0.3f, h * 0.4f), Size(w * 0.22f, h * 0.07f))
+            drawOval(Color.White.copy(alpha = 0.22f * shown), Offset(w * 0.32f, h * 0.24f), Size(w * 0.16f, h * 0.035f))
+            drawOval(Color.White.copy(alpha = 0.1f * shown), Offset(w * 0.24f, h * 0.5f), Size(w * 0.3f, h * 0.05f))
+            // 墨锭：斜靠在砚堂上，描金字
+            rotate(-24f, Offset(w * 0.18f, h * 0.74f)) {
+                drawRoundRect(
+                    Brush.horizontalGradient(listOf(Color(0xFF0C0B0A), Color(0xFF34302C), Color(0xFF0C0B0A)), startX = w * 0.06f, endX = w * 0.3f),
+                    Offset(w * 0.06f, h * 0.62f), Size(w * 0.42f, h * 0.15f), CornerRadius(w * 0.02f),
+                )
+                drawLine(Color(0xCCD9AF55), Offset(w * 0.12f, h * 0.695f), Offset(w * 0.38f, h * 0.695f), strokeWidth = max(1f, h * 0.02f))
+            }
         }
         Box(
             Modifier
@@ -757,3 +846,8 @@ fun InkMeter(ink: Float, modifier: Modifier) {
         )
     }
 }
+
+private val STONE_SPECKS = listOf(
+    Triple(0.1f, 0.3f, 0.01f), Triple(0.9f, 0.32f, 0.012f), Triple(0.07f, 0.8f, 0.008f), Triple(0.5f, 0.92f, 0.01f),
+    Triple(0.72f, 0.9f, 0.007f), Triple(0.94f, 0.6f, 0.009f), Triple(0.3f, 0.2f, 0.006f), Triple(0.66f, 0.2f, 0.008f),
+)

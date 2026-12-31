@@ -196,23 +196,46 @@ class StrokeBuilder(
         inkLeft = max(0f, inkLeft - cost)
     }
 
-    private fun stamp(x: Float, y: Float, w: Float, along: Float) {
-        if (w < 0.3f) return
+    private fun stamp(x: Float, y: Float, w0: Float, along: Float) {
+        if (w0 < 0.3f) return
+        // 手腕的细微抖动：宽度沿笔画缓慢起伏，边缘不会像尺子画的一样平
+        val wobble = smoothNoise(0, along / max(6f, maxW * 0.9f)) - 0.5f
+        val w = w0 * (1f + wobble * 0.07f)
         val r = w / 2f
         markDirty(x, y, r)
         val wet = inkLeft
         val dry = ((0.42f - wet) / 0.42f).coerceIn(0f, 1f)
         val baseAlpha = ink.alpha * (0.55f + 0.45f * min(1f, wet * 2.2f))
+        val nx = -sin(lastAngle)
+        val ny = cos(lastAngle)
 
-        // 洇墨：宣纸 + 墨足 + 慢
+        // 洇墨：宣纸 + 墨足 + 慢，边缘一圈不规则的淡晕
         if (bleed && wet > 0.55f && speed < 0.35f && ink != InkTone.GOLD) {
-            paint.color = withAlpha(ink.color, 0.05f * baseAlpha)
-            canvas.drawCircle(x, y, r * 1.22f, paint)
+            paint.color = withAlpha(ink.color, 0.045f * baseAlpha)
+            canvas.drawCircle(x, y, r * 1.2f, paint)
+            val k = (along / max(2f, r * 0.5f)).toInt()
+            val a = bristleNoise[(k * 7).mod(bristleNoise.size)] * 6.283f
+            paint.color = withAlpha(ink.color, 0.06f * baseAlpha)
+            canvas.drawCircle(x + cos(a) * r * 1.05f, y + sin(a) * r * 1.05f, r * 0.32f, paint)
         }
 
         if (dry < 0.05f) {
+            // 笔肚：略小于笔宽，外缘交给笔毫画，于是边上有一丝丝毫纹
             paint.color = withAlpha(ink.color, baseAlpha)
-            canvas.drawCircle(x, y, r, paint)
+            canvas.drawCircle(x, y, r * 0.9f, paint)
+            val br = max(0.5f, r * 2f / brush.bristles * 0.75f)
+            paint.color = withAlpha(ink.color, baseAlpha * 0.92f)
+            val phase = along / max(4f, r * 0.7f)
+            for (i in 0 until brush.bristles) {
+                val off = bristleOffset[i]
+                if (off > -0.3f && off < 0.3f) continue
+                // 外侧的毫偶尔不着纸，留下极细的缝
+                if (smoothNoise(i, phase) < 0.12f) continue
+                val o = off * w * 1.02f
+                canvas.drawCircle(x + nx * o, y + ny * o, br, paint)
+            }
+            // 墨在笔画中间略薄、边缘积得厚：中线一层稍浅的墨色
+            core(x, y, r)
             return
         }
 
@@ -221,8 +244,6 @@ class StrokeBuilder(
             paint.color = withAlpha(ink.color, baseAlpha * (1f - dry) * 0.55f)
             canvas.drawCircle(x, y, r * (1f - dry * 0.5f), paint)
         }
-        val nx = -sin(lastAngle)
-        val ny = cos(lastAngle)
         val br = max(0.6f, r * 2f / brush.bristles * 0.9f)
         paint.color = withAlpha(ink.color, min(1f, baseAlpha * 1.05f))
         val phase = along / max(4f, r * 0.9f)
@@ -230,8 +251,21 @@ class StrokeBuilder(
             val noise = smoothNoise(i, phase)
             if (noise < dry * 0.92f) continue
             val o = bristleOffset[i] * w
-            canvas.drawCircle(x + nx * o, y + ny * o, br, paint)
+            // 干笔时毫尖蹭纸，粗细不一
+            canvas.drawCircle(x + nx * o, y + ny * o, br * (0.6f + noise * 0.6f), paint)
         }
+    }
+
+    /** 笔画中线稍浅的一层，墨色有了厚薄；泥金在中线是亮光，像金粉的反光。 */
+    private fun core(x: Float, y: Float, r: Float) {
+        val (c, a) = when (ink) {
+            InkTone.THICK -> 0xFF2C2824.toInt() to 0.16f
+            InkTone.LIGHT -> 0xFF6B6760.toInt() to 0.22f
+            InkTone.CINNABAR -> 0xFFD8432C.toInt() to 0.22f
+            InkTone.GOLD -> 0xFFF7E6A8.toInt() to 0.34f
+        }
+        paint.color = withAlpha(c, a)
+        canvas.drawCircle(x, y, r * 0.5f, paint)
     }
 
     private fun smoothNoise(bristle: Int, phase: Float): Float {
