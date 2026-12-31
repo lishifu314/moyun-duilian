@@ -224,7 +224,7 @@ fun WriteScreen(vm: AppViewModel, wide: Boolean) {
                             else -> {
                                 hint = when {
                                     lacking.isNotEmpty() -> "「${lacking.joinToString("")}」不在笔顺库里，演示时跳过"
-                                    w.traceMode == TraceMode.FONT -> "示范用标准楷书字形，演示的那一格先收起范字；范字是你选的字体，形状会不同，想照示范描就点「描红」"
+                                    w.traceMode == TraceMode.FONT -> "示范按标准楷书字形写，这一格先收起范字；想照着示范描，点「描红」"
                                     else -> null
                                 }
                                 demoPlaying = true

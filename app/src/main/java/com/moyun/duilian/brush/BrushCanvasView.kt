@@ -693,15 +693,15 @@ class BrushCanvasView(context: Context) : View(context) {
         for (i in 0 until d.count) {
             val dur = demoDurations[i]
             if (t >= dur + GAP) {
-                YunbiPainter.drawInk(c, tc.plans[i], Float.MAX_VALUE, doneColor)
+                YunbiPainter.drawInk(c, tc.plans[i], Float.MAX_VALUE, doneColor, tc.rMax)
                 t -= dur + GAP
                 continue
             }
             finished = false
             if (t > 0) {
-                YunbiPainter.drawInk(c, tc.plans[i], t.toFloat(), doneColor)
+                YunbiPainter.drawInk(c, tc.plans[i], t.toFloat(), doneColor, tc.rMax)
                 YunbiPainter.at(tc.plans[i], t.toFloat())?.let { at ->
-                    if (!at.done) YunbiPainter.drawBrush(c, at)
+                    if (!at.done) YunbiPainter.drawBrush(c, at, tc.rMax)
                     caption = "「${d.char}」" + YunbiPainter.caption(i, tc.kinds[i], at.stage)
                 }
             }

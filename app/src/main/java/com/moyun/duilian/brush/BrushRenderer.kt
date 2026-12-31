@@ -337,6 +337,17 @@ class StrokeBuilder(
             paint.color = withAlpha(ink.color, baseAlpha * (1f - dry * 0.75f) * 0.9f)
             canvas.drawPath(hull, paint)
         }
+        val lean = hypot(leanX, leanY)
+        if (lean > 0.05f) {
+            // 侧锋：笔杆放斜，笔毫倒向一边贴着纸，墨从笔肚向那一侧铺开，那一侧边缘利、另一侧圆
+            val reach = contactLen(depth) * lean * 1.1f
+            val sx = hx + leanX / lean * reach
+            val sy = hy + leanY / lean * reach
+            markDirty(sx, sy, rb * 0.5f)
+            hullPath(hx, hy, rb * 0.9f, sx, sy, rb * 0.45f)
+            paint.color = withAlpha(ink.color, baseAlpha * (1f - dry * 0.6f) * 0.92f)
+            canvas.drawPath(hull, paint)
+        }
         stamp(hx, hy, rb * 2f, along)
     }
 

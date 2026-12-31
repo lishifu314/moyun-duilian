@@ -134,7 +134,17 @@ class ScreensTest {
         rule.runOnUiThread {
             vm.useCouplet(com.moyun.duilian.core.Couplet("春风送暖入", "瑞雪迎新来", "万象更新"), Tab.WRITE)
         }
-        waitStrokes(vm)
+        fun ready(text: String) {
+            val t0 = System.currentTimeMillis()
+            while (System.currentTimeMillis() - t0 < 40000) {
+                org.robolectric.shadows.ShadowLooper.idleMainLooper()
+                rule.mainClock.advanceTimeBy(100)
+                if (!vm.write.strokeLoading && text.all { it in vm.write.strokeData }) return
+                Thread.sleep(50)
+            }
+            error("「$text」的笔顺没有读完")
+        }
+        ready("春风送暖入瑞雪迎新来万象更新")
         var fake = 0L
         val cv = rule.runOnUiThread { canvasView(rule.activity.window.decorView)!! }
         rule.runOnUiThread { cv.clock = { fake } }
@@ -153,6 +163,7 @@ class ScreensTest {
                 vm.useCouplet(com.moyun.duilian.core.Couplet("天增岁月人增寿", "春满乾坤福满门", "四季平安"), Tab.WRITE)
             }
             rule.waitForIdle()
+            if (!five) ready("天增岁月人增寿春满乾坤福满门四季平安")
             val n = if (five) "5" else "7"
             for (whole in listOf(true, false)) for (open in listOf(false, true)) {
                 rule.runOnUiThread {

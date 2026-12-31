@@ -20,6 +20,9 @@ import kotlin.math.pow
  * 粗细从字形轮廓上量出来（楷体字形本身就带着提按），和典型写法混合后决定示范时按多深。
  */
 class Teach(val data: StrokeData) {
+    /** 这个字最粗处的半宽（1024 字格），示范墨迹按它定粗细，才和范字一样粗。 */
+    var rMax: Float = 44f
+        private set
     val medians: List<List<Pt>> = data.medians.map { m -> m.map { Pt(it.x, it.y) } }
     val kinds: List<Bihua> = medians.indices.map { Yunbi.classify(medians[it], medians, it) }
     val widths: List<FloatArray?> = runCatching { measureWidths() }.getOrElse { List(data.count) { null } }
@@ -61,6 +64,7 @@ class Teach(val data: StrokeData) {
         }
         val top = raw.filterNotNull().maxOfOrNull { a -> a.max() } ?: return raw
         if (top <= 0f) return raw
+        rMax = (top / 2f).coerceIn(18f, YunbiPainter.R_MAX)
         return raw.map { a -> a?.let { FloatArray(it.size) { k -> (it[k] / top).coerceIn(0f, 1f) } } }
     }
 
@@ -112,7 +116,7 @@ object YunbiPainter {
     }
 
     /** 画到时刻 t 为止的墨迹。 */
-    fun drawInk(c: Canvas, plan: List<YSample>, t: Float, color: Int) {
+    fun drawInk(c: Canvas, plan: List<YSample>, t: Float, color: Int, rMax: Float = R_MAX) {
         inkPaint.color = color
         for (i in 1 until plan.size) {
             val a = plan[i - 1]
@@ -123,24 +127,24 @@ object YunbiPainter {
             val ey = a.y + (b.y - a.y) * f
             val ep = a.press + (b.press - a.press) * f
             val dist = hypot(ex - a.x, ey - a.y)
-            val r0 = radius(a.press)
-            val step = max(2.5f, min(r0, radius(ep)) * 0.3f)
+            val r0 = radius(a.press, rMax)
+            val step = max(2.5f, min(r0, radius(ep, rMax)) * 0.3f)
             val n = max(1, (dist / step).toInt())
             for (k in 0..n) {
                 val g = k / n.toFloat()
-                val r = radius(a.press + (ep - a.press) * g)
+                val r = radius(a.press + (ep - a.press) * g, rMax)
                 if (r > 0.4f) c.drawCircle(a.x + (ex - a.x) * g, a.y + (ey - a.y) * g, r, inkPaint)
             }
         }
     }
 
-    fun radius(p: Float): Float = if (p <= 0.01f) 0f else R_MAX * (0.08f + 0.92f * p.coerceIn(0f, 1f).pow(0.9f))
+    fun radius(p: Float, rMax: Float = R_MAX): Float = if (p <= 0.01f) 0f else rMax * (0.08f + 0.92f * p.coerceIn(0f, 1f).pow(0.9f))
 
     /**
      * 笔尖处的毛笔。笔管默认向右上（右手执笔，从上往下看略带透视），行笔时管顶朝前进方向倾一点，笔毫拖在后面；
      * 按得越深，笔毫越短越宽（压弯铺开）。
      */
-    fun drawBrush(c: Canvas, s: At) {
+    fun drawBrush(c: Canvas, s: At, rMax: Float = R_MAX) {
         val p = s.press.coerceIn(0f, 1f)
         // 笔管方向：右上为基准，向行进方向倾
         var ax = 0.38f + s.dx * 0.34f
@@ -153,7 +157,7 @@ object YunbiPainter {
         if (p > 0.02f) {
             ringPaint.color = Color.argb(150, 255, 250, 235)
             ringPaint.strokeWidth = 5f
-            c.drawCircle(s.x, s.y, radius(p), ringPaint)
+            c.drawCircle(s.x, s.y, radius(p, rMax), ringPaint)
         }
         val headLen = 170f * (1f - 0.32f * p)
         val headW = 34f * (1f + 0.75f * p)

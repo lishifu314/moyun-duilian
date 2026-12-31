@@ -289,10 +289,10 @@ class PracticeView(context: Context) : View(context) {
         canvas.scale(k, k)
         // 整字示范时，前面已示范过的笔画保持着墨
         val inkColor = Color.argb(225, 0x1C, 0x18, 0x15)
-        for (j in demoFirst until i) YunbiPainter.drawInk(canvas, t.plans[j], Float.MAX_VALUE, inkColor)
-        YunbiPainter.drawInk(canvas, plan, elapsed, Color.argb(235, 0xB8, 0x24, 0x1C))
+        for (j in demoFirst until i) YunbiPainter.drawInk(canvas, t.plans[j], Float.MAX_VALUE, inkColor, t.rMax)
+        YunbiPainter.drawInk(canvas, plan, elapsed, Color.argb(235, 0xB8, 0x24, 0x1C), t.rMax)
         val at = YunbiPainter.at(plan, elapsed)
-        if (at != null && !at.done) YunbiPainter.drawBrush(canvas, at)
+        if (at != null && !at.done) YunbiPainter.drawBrush(canvas, at, t.rMax)
         canvas.restore()
         if (at != null) drawCaption(canvas, i, t.kinds[i], if (at.done) Stage.SHOU else at.stage)
         drawMeter(canvas, plan, elapsed)

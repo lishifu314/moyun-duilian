@@ -198,7 +198,8 @@ object Yunbi {
             }
         }
         val w = widths?.let { sampleAt(it, u) }
-        val p = if (w == null) def else def * 0.6f + w * 0.4f
+        // 有字形粗细时以字形为主（示范的墨要落在范字里），典型写法只调两头的轻重
+        val p = if (w == null) def else def * 0.35f + w * 0.65f
         return p.coerceIn(0.03f, 1f)
     }
 
