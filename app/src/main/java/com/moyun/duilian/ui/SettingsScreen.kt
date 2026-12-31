@@ -1,5 +1,6 @@
 package com.moyun.duilian.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,7 +11,10 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -19,20 +23,29 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.moyun.duilian.ai.AiConfig
 import com.moyun.duilian.core.ToneStandard
-import com.moyun.duilian.fonts.CalligraphyFont
+import com.moyun.duilian.util.AppUpdate
 import com.moyun.duilian.ui.theme.Hue
 
 @Composable
 fun SettingsScreen(vm: AppViewModel) {
+    var showAbout by rememberSaveable { mutableStateOf(false) }
+    if (showAbout) {
+        AboutScreen(vm) { showAbout = false }
+        return
+    }
+    val ctx = LocalContext.current
+    val version = remember { AppUpdate.versionName(ctx) }
     var base by remember { mutableStateOf(vm.aiConfig.baseUrl) }
     var key by remember { mutableStateOf(vm.aiConfig.apiKey) }
     var model by remember { mutableStateOf(vm.aiConfig.model) }
@@ -42,7 +55,7 @@ fun SettingsScreen(vm: AppViewModel) {
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Column(Modifier.widthIn(max = 640.dp).fillMaxWidth()) {
-            PageTitle("设置", "格律标准、AI 撰联与字体说明")
+            PageTitle("设置", "格律标准、AI 撰联与关于")
             Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 PaperCard {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -72,19 +85,14 @@ fun SettingsScreen(vm: AppViewModel) {
                         ) { Text("保存") }
                     }
                 }
-                PaperCard {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        SectionHeader("字体与版权")
-                        CalligraphyFont.entries.forEach { f ->
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(f.label, fontFamily = calligraphy(f), fontSize = 22.sp, modifier = Modifier.weight(1f))
-                                Text("${f.style} · ${f.credit}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
+                PaperCard(Modifier.fillMaxWidth().clickable { showAbout = true }) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Seal("墨韵", 36.dp)
+                        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                            Text("关于墨韵对联", fontFamily = calligraphy(), fontSize = 21.sp)
+                            Text("版本 $version · 检查更新、下载安装包、字体与版权", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        Text(
-                            "以上字体均以 SIL Open Font License 1.1 授权，可免费商用与分发。笔顺数据来自 hanzi-writer-data（Arphic Public License，许可证见 assets/strokes）。预设名联均为古人作品或民间流传的公有领域联句。",
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null)
                     }
                 }
             }
