@@ -53,10 +53,12 @@ class ScreensTest {
 
     @Test
     fun inspirePhone() {
-        rule.onNodeWithText("智能撰联").assertExists()
+        shot("inspire-phone-top")
         rule.onNodeWithText("今日一联").assertExists()
         rule.onNodeWithText("不会写毛笔字？跟我学写").assertExists()
-        shot("inspire-phone-top")
+        grid().performScrollToNode(hasText("智能撰联"))
+        rule.onNodeWithText("智能撰联").assertExists()
+        shot("inspire-phone-gen")
         rule.onNodeWithText("离线撰联").performClick()
         rule.waitUntil(8000) { vm().results.isNotEmpty() }
         grid().performScrollToNode(hasText("撰得", substring = true))
@@ -69,8 +71,8 @@ class ScreensTest {
     @Test
     @Config(qualifiers = "w1280dp-h800dp-land-mdpi")
     fun inspireTablet() {
-        rule.onNodeWithText("智能撰联").assertExists()
         shot("inspire-tablet")
+        rule.onNodeWithText("今日一联").assertExists()
     }
 
     @Test

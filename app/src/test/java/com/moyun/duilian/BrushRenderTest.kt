@@ -145,6 +145,8 @@ class BrushRenderTest {
     @Test
     fun strokeOrderLoadsAndReportsMissing() {
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        println("打包后的笔顺目录：" + ctx.assets.list("strokes")?.joinToString())
+        println("打包后的探针目录（原名 check.txt.gz）：" + ctx.assets.list("probe")?.joinToString())
         val m = StrokeOrder.load(ctx, "福春喜龍財".toSet())
         assertNull(StrokeOrder.lastError)
         assertTrue(m.keys.containsAll("福春喜".toSet()))

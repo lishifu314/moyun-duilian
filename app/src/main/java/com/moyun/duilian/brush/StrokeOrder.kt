@@ -19,7 +19,12 @@ class StrokeData(val char: Char, val outlines: List<Path>, val medians: List<Lis
 
 /** 笔顺数据来自 hanzi-writer-data（Arphic Public License），共收 3774 个常用字。 */
 object StrokeOrder {
-    private const val ASSET = "strokes/strokes.txt.gz"
+    /**
+     * 笔顺库是 gzip 压缩的文本。注意不能用 .gz 结尾：Android 打包时会把 .gz 资源自动解压并去掉扩展名，
+     * 0.5 及以前版本正是因此在手机上打不开文件，所有字都显示「暂无笔顺」。
+     * 这里按顺序试几个名字，并按文件头判断是否压缩，打包方式变了也能读。
+     */
+    private val ASSETS = listOf("strokes/strokes.dat", "strokes/strokes.txt", "strokes/strokes.txt.gz")
     private val cache = ConcurrentHashMap<Char, StrokeData>()
     private val missing = ConcurrentHashMap.newKeySet<Char>()
 
@@ -32,8 +37,8 @@ object StrokeOrder {
         val want = chars.filter { !cache.containsKey(it) && it !in missing && !it.isWhitespace() }.toMutableSet()
         if (want.isNotEmpty()) {
             try {
-                context.assets.open(ASSET).use { raw ->
-                    BufferedReader(InputStreamReader(GZIPInputStream(raw, 1 shl 16), Charsets.UTF_8), 1 shl 16).use { br ->
+                openLibrary(context).use { raw ->
+                    BufferedReader(InputStreamReader(raw, Charsets.UTF_8), 1 shl 16).use { br ->
                         while (want.isNotEmpty()) {
                             val line = br.readLine() ?: break
                             if (line.isEmpty()) continue
@@ -55,6 +60,19 @@ object StrokeOrder {
             }
         }
         return chars.mapNotNull { c -> cache[c]?.let { c to it } }.toMap()
+    }
+
+    private fun openLibrary(context: Context): java.io.InputStream {
+        var last: Exception? = null
+        for (name in ASSETS) {
+            val raw = try { context.assets.open(name) } catch (e: java.io.IOException) { last = e; continue }
+            val buf = java.io.BufferedInputStream(raw, 1 shl 16)
+            buf.mark(2)
+            val gz = buf.read() == 0x1f && buf.read() == 0x8b
+            buf.reset()
+            return if (gz) GZIPInputStream(buf, 1 shl 16) else buf
+        }
+        throw last ?: java.io.FileNotFoundException("strokes")
     }
 
     /** 读过文件、确认笔顺库里没有这个字。 */

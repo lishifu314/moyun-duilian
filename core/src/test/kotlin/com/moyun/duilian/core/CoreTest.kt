@@ -94,7 +94,7 @@ class CoreTest {
     /** 笔顺库（app 的 assets）要覆盖所有预设联里的字；读不到文件时直接失败，不能静默跳过。 */
     @Test
     fun strokeLibraryCoversPresets() {
-        val f = java.io.File("../app/src/main/assets/strokes/strokes.txt.gz")
+        val f = java.io.File("../app/src/main/assets/strokes/strokes.dat")
         assertTrue("找不到笔顺库：${f.absolutePath}", f.exists())
         val have = HashSet<Char>()
         var bad = 0
