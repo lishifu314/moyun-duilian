@@ -345,7 +345,7 @@ class StrokeBuilder(
             val sy = hy + leanY / lean * reach
             markDirty(sx, sy, rb * 0.5f)
             hullPath(hx, hy, rb * 0.9f, sx, sy, rb * 0.45f)
-            paint.color = withAlpha(ink.color, baseAlpha * (1f - dry * 0.6f) * 0.92f)
+            paint.color = withAlpha(ink.color, baseAlpha * (1f - dry * 0.6f))
             canvas.drawPath(hull, paint)
         }
         stamp(hx, hy, rb * 2f, along)
