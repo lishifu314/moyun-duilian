@@ -28,7 +28,7 @@ class WriteState {
     var focus by mutableIntStateOf(0)
     /** null 表示还没选过，按屏幕决定：平板默认整条，手机默认逐字。 */
     var wholeView by mutableStateOf<Boolean?>(null)
-    var brush by mutableStateOf(BrushType.DA_KAI)
+    var brush by mutableStateOf(BrushType.ZHONG_KAI)  // 大楷在七言联的字格里偏粗，笔画多的字（福、春）容易糊成一团
     var inkTone by mutableStateOf(InkTone.THICK)
     var brushSize by mutableStateOf(1f)
     var inkStrength by mutableStateOf(1f)
